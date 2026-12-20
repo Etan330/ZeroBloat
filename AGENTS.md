@@ -1,19 +1,12 @@
 # AGENTS.md
 
-You are working on **ZeroBloat**: a living skill library that makes AI agents' rules shorter as models get stronger.
+This repository ships **ZeroBloat**, a deep Agent Skill (`skills/zerobloat/`) with one zero-dependency read-only scanner (`skills/zerobloat/scripts/scan.mjs`) covering the closed loop: `discover` → `slim` → `absorb` → `sync` → `triggers`.
 
-Before any work, read in order:
-1. `docs/PROJECT.md` — what we build and why
-2. `docs/CONSTITUTION.md` — non-negotiable rules
-3. `docs/WORKFLOW.md` — SDD + TDD process
-4. The current spec under `specs/`
+## Maintainer rules
 
-Hard rules (details in the constitution):
-- No production code without an **Approved** spec (SDD).
-- No production code without a **failing test first** (TDD).
-- Reuse before building; record reuse in `docs/REUSE.md`. No license = do not copy.
-- Read-only by default. Any write to user files: diff → confirm → backup → rollback.
-- Tests never touch the real home directory.
-- Library skills: ≤80 lines, no persona role-play.
-- Internal docs in Chinese; code, comments and commits in English (Conventional Commits).
-- The owner decides direction and taste. When unsure, ask. Do not expand scope.
+- Keep `skills/zerobloat/SKILL.md` ≤80 lines with pure trigger-condition frontmatter (no workflow summary, no persona role-play). Move depth into `references/`.
+- Keep `skills/zerobloat/scripts/scan.mjs` strictly **read-only** and **zero-dependency** (Node.js ESM built-ins only).
+- Never mutate, delete, or push user files without showing a diff/plan, getting explicit confirmation, creating a backup/quarantine snapshot, and printing rollback steps.
+- Never copy code or text from repos without a compatible license; credit MIT inspirations in `README.md`.
+- Keep all verification tests isolated in temp directories (`os.tmpdir()`); never touch the real home directory.
+- Commits use Conventional Commits in English.
