@@ -489,6 +489,12 @@ function isProtectedPath(p) {
   return PROTECTED_SEGMENTS.some((seg) => norm.includes(`/${seg}/`) || norm.endsWith(`/${seg}`));
 }
 
+function visibleRealpath(file) {
+  if (isProtectedPath(file)) return null;
+  const real = safeRealpath(file);
+  return real && !isProtectedPath(real) ? real : null;
+}
+
 function normalizeNewlines(text) {
   return String(text ?? '').replace(/\r\n?/g, '\n');
 }
@@ -662,7 +668,7 @@ function isCheckableLocalPath(raw) {
   return raw.startsWith('~/') || raw.startsWith('./') || raw.startsWith('../');
 }
 
-function findDeadPaths(filePath, content, home) {
+function findDeadPaths(filePath, content, home, within = null) {
   const baseDir = path.dirname(filePath);
   const dead = [];
   const seen = new Set();
@@ -670,6 +676,17 @@ function findDeadPaths(filePath, content, home) {
     const resolved = cand.target.startsWith('~/')
       ? path.join(home, cand.target.slice(2))
       : path.resolve(baseDir, cand.target);
+    if (isProtectedPath(resolved)) continue;
+    if (within) {
+      if (!resolved.startsWith(within + path.sep)) continue;
+      // Skip references that would probe through a link outside the vault.
+      let parent = within;
+      const linked = path.relative(within, resolved).split(path.sep).some((part) => {
+        parent = path.join(parent, part);
+        return safeLstat(parent)?.isSymbolicLink();
+      });
+      if (linked) continue;
+    }
     if (!fs.existsSync(resolved)) {
       const key = `${cand.line}:${cand.target}`;
       if (!seen.has(key)) {
@@ -685,20 +702,9 @@ function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function scanPrivacyAlerts(filePath, content, blockedTerms = []) {
+function scanPrivacyAlerts(filePath, content, patterns = PRIVACY_PATTERNS) {
   const alerts = [];
   const lines = normalizeNewlines(content).split('\n');
-  const termPatterns = blockedTerms
-    .map((t) => String(t || '').trim())
-    .filter(Boolean)
-    .map((term, idx) => ({
-      id: `blocked-term-${idx + 1}`,
-      severity: 'high',
-      label: 'Vault blocked term',
-      re: new RegExp(escapeRegex(term), 'gi'),
-    }));
-  const patterns = [...PRIVACY_PATTERNS, ...termPatterns];
-
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     for (const pat of patterns) {
@@ -720,163 +726,118 @@ function scanPrivacyAlerts(filePath, content, blockedTerms = []) {
   return alerts;
 }
 
-function scanVaultDirectory(vaultDir, home) {
-  const absVault = path.resolve(vaultDir);
-  if (!fs.existsSync(absVault)) {
-    throw new Error(`Vault directory not found: ${absVault}`);
+// Detection runs on original text. Redact exported values too, including derived
+// fields (overlap samples, dead links, names) and paths containing blocked terms.
+function redactReport(value, patterns, key = '') {
+  if (typeof value === 'string') {
+    // A term such as "high" must not alter the diagnostic schema.
+    if (!LOCATION_FIELDS.has(key) && !CONTENT_FIELDS.has(key)) return value;
+    for (const pattern of patterns) {
+      // Keep location metadata usable for local tools. Content is always masked.
+      if (pattern.id === 'home-path' && LOCATION_FIELDS.has(key)) continue;
+      value = value.replace(pattern.re, maskValue);
+    }
+    return value;
   }
-
-  let blockedTerms = [];
-  const configPath = path.join(absVault, 'vault.json');
-  if (fs.existsSync(configPath)) {
-    try {
-      const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-      if (Array.isArray(cfg.blockedTerms)) {
-        blockedTerms = cfg.blockedTerms.map((t) => String(t || '').trim()).filter(Boolean);
-      }
-    } catch {
-      blockedTerms = [];
-    }
+  if (Array.isArray(value)) return value.map((item) => redactReport(item, patterns, key));
+  if (value && typeof value === 'object') {
+    for (const field of Object.keys(value)) value[field] = redactReport(value[field], patterns, field);
   }
+  return value;
+}
 
-  const rulesDir = path.join(absVault, 'rules');
-  const skillsDir = path.join(absVault, 'skills');
-  const vaultRules = [];
-  const vaultSkills = [];
-  const privacyAlerts = [];
-  const frontmatterIssues = [];
-  const oversized = [];
-  const deadPaths = [];
+const CONTENT_FIELDS = new Set(['name', 'dirName', 'description', 'target', 'members', 'sharedSample']);
+const LOCATION_FIELDS = new Set([
+  'home', 'project', 'dir', 'realpath', 'realDir', 'path', 'paths', 'file', 'packDir',
+  'activeSkillDirs', 'legacySkillDirs', 'config', 'cli', 'app',
+]);
 
-  for (const filePath of listRuleFilesInDir(rulesDir)) {
-    if (path.basename(filePath) === 'local.private.md') continue;
-    let content;
-    try {
-      content = fs.readFileSync(filePath, 'utf8');
-    } catch {
-      continue;
-    }
-    const lineCount = countLines(content);
-    const tokens = estimateTokens(content);
-    vaultRules.push({
-      name: path.basename(filePath),
-      realpath: filePath,
-      paths: [filePath],
-      agents: ['vault'],
-      scopes: ['vault'],
-      lineCount,
-      tokens,
-      contentHash: sha256Normalized(content),
-    });
-    if (lineCount > THRESHOLDS.ruleMaxLines) {
-      oversized.push({ kind: 'rule', name: path.basename(filePath), path: filePath, value: lineCount, limit: THRESHOLDS.ruleMaxLines });
-    }
-    deadPaths.push(...findDeadPaths(filePath, content, home));
-    privacyAlerts.push(...scanPrivacyAlerts(filePath, content, blockedTerms));
+function readVaultConfig(dir) {
+  const file = path.join(dir, 'vault.json');
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return { patterns: PRIVACY_PATTERNS, config: null };
+  if (!stat.isFile()) throw new Error('vault.json must be a regular file');
+  let config;
+  try {
+    config = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    // JSON.parse errors can include fragments of the sensitive input.
+    throw new Error('Cannot read or parse vault.json');
   }
-
-  if (fs.existsSync(skillsDir)) {
-    let entries = [];
-    try {
-      entries = fs.readdirSync(skillsDir, { withFileTypes: true });
-    } catch {
-      entries = [];
-    }
-    for (const entry of entries) {
-      if (entry.name.startsWith('.') || isProtectedPath(path.join(skillsDir, entry.name))) continue;
-      const entryDir = path.join(skillsDir, entry.name);
-      const realDir = safeRealpath(entryDir);
-      if (!realDir) continue;
-      const st = safeLstat(realDir);
-      if (!st || !st.isDirectory()) continue;
-
-      // Scan markdown files inside the skill directory for privacy leaks
-      const stack = [realDir];
-      while (stack.length > 0) {
-        const cur = stack.pop();
-        let children = [];
-        try {
-          children = fs.readdirSync(cur, { withFileTypes: true });
-        } catch {
-          continue;
-        }
-        for (const ch of children) {
-          if (ch.name.startsWith('.') || isProtectedPath(path.join(cur, ch.name))) continue;
-          const full = path.join(cur, ch.name);
-          if (ch.isDirectory()) {
-            stack.push(full);
-          } else if (ch.isFile()) {
-            try {
-              const buf = fs.readFileSync(full);
-              if (buf.includes(0)) continue;
-              const text = buf.toString('utf8');
-              privacyAlerts.push(...scanPrivacyAlerts(full, text, blockedTerms));
-              if (path.basename(full) === 'SKILL.md' && cur === realDir) {
-                const fm = parseFrontmatter(text);
-                const name = fm.ok && fm.data.name ? String(fm.data.name).trim() : entry.name;
-                const description = fm.ok && fm.data.description ? String(fm.data.description).trim() : '';
-                const lineCount = countLines(text);
-                const frontmatterOk = fm.ok && Boolean(fm.data.name) && Boolean(fm.data.description);
-                const frontmatterError = !fm.ok
-                  ? fm.error
-                  : !fm.data.name
-                    ? 'Missing name field'
-                    : !fm.data.description
-                      ? 'Missing description field'
-                      : null;
-                vaultSkills.push({
-                  name,
-                  dirName: entry.name,
-                  description,
-                  realpath: full,
-                  realDir,
-                  paths: [full],
-                  agents: ['vault'],
-                  scopes: ['vault'],
-                  lineCount,
-                  totalTokens: estimateTokens(text),
-                  indexTokens: estimateTokens(`${name}: ${description}`),
-                  contentHash: sha256Normalized(text),
-                  frontmatterOk,
-                  frontmatterError,
-                  usage: { seen: false, hits: 0, lastSeenAt: null, advisory: true },
-                });
-                if (!frontmatterOk) frontmatterIssues.push({ name, path: full, error: frontmatterError });
-                if (lineCount > THRESHOLDS.skillMaxLines) {
-                  oversized.push({ kind: 'skill', name, path: full, value: lineCount, limit: THRESHOLDS.skillMaxLines });
-                }
-                if (description.length > THRESHOLDS.descriptionMaxChars) {
-                  oversized.push({ kind: 'description', name, path: full, value: description.length, limit: THRESHOLDS.descriptionMaxChars });
-                }
-              }
-            } catch {
-              continue;
-            }
-          }
-        }
-      }
-    }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('vault.json must contain a JSON object');
   }
+  const { blockedTerms = [], ...settings } = config;
+  if (!Array.isArray(blockedTerms) || blockedTerms.some((term) => typeof term !== 'string' || !term.trim())) {
+    throw new Error('vault.json blockedTerms must be an array of non-empty strings');
+  }
+  const patterns = blockedTerms.map((term, idx) => ({
+    id: `blocked-term-${idx + 1}`,
+    severity: 'high',
+    label: 'Vault blocked term',
+    re: new RegExp(escapeRegex(term.trim()), 'gi'),
+  }));
+  return { patterns: [...PRIVACY_PATTERNS, ...patterns], config: settings };
+}
 
-  return {
-    meta: {
-      dir: absVault,
-      rulesCount: vaultRules.length,
-      skillsCount: vaultSkills.length,
-      blockedTermsCount: blockedTerms.length,
-      skipped: ['rules/local.private.md'],
-    },
-    vaultRules,
-    vaultSkills,
-    privacyAlerts,
-    frontmatterIssues,
-    oversized,
-    deadPaths,
+function scanVaultDirectory(vaultDir, recordRule, recordSkill, privacyAlerts) {
+  const dir = visibleRealpath(vaultDir);
+  if (!dir || !safeLstat(dir)?.isDirectory()) {
+    throw new Error('Vault must be an accessible, unprotected directory');
+  }
+  const { patterns, config } = readVaultConfig(dir);
+  const meta = {
+    dir, rulesCount: 0, skillsCount: 0, blockedTermsCount: patterns.length - PRIVACY_PATTERNS.length,
+    scannedFiles: 0, protectedSkipped: 0, skipped: ['rules/local.private.md'],
   };
+  const stack = [dir];
+  while (stack.length) {
+    const current = stack.pop();
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const file = path.join(current, entry.name);
+      const relative = path.relative(dir, file).split(path.sep).join('/');
+      if (isProtectedPath(file)) {
+        meta.protectedSkipped += 1;
+        continue;
+      }
+      if (relative === 'rules/local.private.md') continue;
+      if (entry.isDirectory()) {
+        stack.push(file);
+        continue;
+      }
+
+      let content;
+      if (relative === 'vault.json') {
+        // The blocklist itself would match every term. Check the other settings.
+        content = JSON.stringify(config);
+      } else if (entry.isSymbolicLink()) {
+        // Git stores the target string. Never traverse an external directory or a loop.
+        content = fs.readlinkSync(file);
+      } else if (entry.isFile()) {
+        const buf = fs.readFileSync(file);
+        if (buf.includes(0)) continue;
+        content = buf.toString('utf8');
+      } else {
+        continue;
+      }
+
+      meta.scannedFiles += 1;
+      for (const alert of scanPrivacyAlerts(file, content, patterns)) privacyAlerts.push(alert);
+      if (!entry.isFile()) continue;
+      if (/^rules\/[^/]+\.(md|mdc|txt)$/i.test(relative)) {
+        recordRule('vault', 'vault', file, file, content);
+        meta.rulesCount += 1;
+      } else if (/^skills\/[^/]+\/SKILL\.md$/.test(relative)) {
+        recordSkill('vault', 'vault', file, current, file, path.basename(current), content);
+        meta.skillsCount += 1;
+      }
+    }
+  }
+  return { meta, patterns };
 }
 
 function listRuleFilesInDir(dirPath) {
-  if (!fs.existsSync(dirPath)) return [];
+  if (!visibleRealpath(dirPath)) return [];
   try {
     return fs
       .readdirSync(dirPath, { withFileTypes: true })
@@ -889,7 +850,9 @@ function listRuleFilesInDir(dirPath) {
 
 function listFilesRecursive(dirPath, maxFiles, minMtimeMs) {
   const results = [];
-  const stack = [dirPath];
+  const root = visibleRealpath(dirPath);
+  if (!root) return [];
+  const stack = [root];
   while (stack.length > 0 && results.length < maxFiles) {
     const current = stack.pop();
     let entries;
@@ -901,6 +864,7 @@ function listFilesRecursive(dirPath, maxFiles, minMtimeMs) {
     for (const entry of entries) {
       if (results.length >= maxFiles) break;
       const full = path.join(current, entry.name);
+      if (isProtectedPath(full)) continue;
       if (entry.isDirectory()) {
         stack.push(full);
       } else if (entry.isFile() && /\.(jsonl|log|json)$/i.test(entry.name)) {
@@ -916,9 +880,9 @@ function listFilesRecursive(dirPath, maxFiles, minMtimeMs) {
   return results;
 }
 
-function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
-  const ctx = { home, env: process.env };
-  const registry = buildAgentRegistry();
+function scanMachine({ home, homeExplicit, project, days, probeSystem, vaultDir, vaultOnly }) {
+  const ctx = { home, env: homeExplicit ? {} : process.env };
+  const registry = vaultOnly ? [] : buildAgentRegistry();
   const pathEnv = probeSystem ? process.env.PATH || '' : '';
 
   const skillByRealpath = new Map();
@@ -974,7 +938,8 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
 
     const skillFile = path.join(realDir, 'SKILL.md');
     if (!fs.existsSync(skillFile)) return false;
-    const realFile = safeRealpath(skillFile) || skillFile;
+    const realFile = visibleRealpath(skillFile);
+    if (!realFile || !safeLstat(realFile)?.isFile()) return false;
 
     // Flag non-symlink (or distinct) legacy leftovers when universal hub is active
     if (isLegacy && universalActive) {
@@ -985,6 +950,10 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
       }
     }
 
+    return recordSkill(agentId, scope, entryPath, realDir, realFile, dirName);
+  }
+
+  function recordSkill(agentId, scope, entryPath, realDir, realFile, dirName, content) {
     if (skillByRealpath.has(realFile)) {
       const existing = skillByRealpath.get(realFile);
       if (!existing.agents.includes(agentId)) existing.agents.push(agentId);
@@ -993,13 +962,14 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
       return true;
     }
 
-    let content;
-    try {
-      content = fs.readFileSync(realFile, 'utf8');
-    } catch {
-      return false;
+    if (content === undefined) {
+      try {
+        content = fs.readFileSync(realFile, 'utf8');
+      } catch {
+        return false;
+      }
+      privacyAlerts.push(...scanPrivacyAlerts(realFile, content));
     }
-
     const fm = parseFrontmatter(content);
     const name = fm.ok && fm.data.name ? String(fm.data.name).trim() : dirName;
     const description = fm.ok && fm.data.description ? String(fm.data.description).trim() : '';
@@ -1040,12 +1010,11 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
     if (description.length > THRESHOLDS.descriptionMaxChars) {
       oversized.push({ kind: 'description', name, path: realFile, value: description.length, limit: THRESHOLDS.descriptionMaxChars });
     }
-    privacyAlerts.push(...scanPrivacyAlerts(realFile, content));
     return true;
   }
 
   function scanSkillDir(agentId, scope, dirPath, isLegacy, universalActive) {
-    if (!fs.existsSync(dirPath)) return 0;
+    if (!visibleRealpath(dirPath)) return 0;
     let entries;
     try {
       entries = fs.readdirSync(dirPath, { withFileTypes: true });
@@ -1085,8 +1054,12 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
       });
       return false;
     }
-    const realFile = safeRealpath(filePath);
-    if (!realFile) return false;
+    const realFile = visibleRealpath(filePath);
+    if (!realFile || !safeLstat(realFile)?.isFile()) return false;
+    return recordRule(agentId, scope, filePath, realFile);
+  }
+
+  function recordRule(agentId, scope, filePath, realFile, content) {
     if (ruleByRealpath.has(realFile)) {
       const existing = ruleByRealpath.get(realFile);
       if (!existing.agents.includes(agentId)) existing.agents.push(agentId);
@@ -1094,11 +1067,13 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
       if (!existing.scopes.includes(scope)) existing.scopes.push(scope);
       return true;
     }
-    let content;
-    try {
-      content = fs.readFileSync(realFile, 'utf8');
-    } catch {
-      return false;
+    if (content === undefined) {
+      try {
+        content = fs.readFileSync(realFile, 'utf8');
+      } catch {
+        return false;
+      }
+      privacyAlerts.push(...scanPrivacyAlerts(realFile, content));
     }
     const lineCount = countLines(content);
     const tokens = estimateTokens(content);
@@ -1115,9 +1090,17 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
     if (lineCount > THRESHOLDS.ruleMaxLines) {
       oversized.push({ kind: 'rule', name: path.basename(filePath), path: realFile, value: lineCount, limit: THRESHOLDS.ruleMaxLines });
     }
-    deadPaths.push(...findDeadPaths(realFile, content, home));
-    privacyAlerts.push(...scanPrivacyAlerts(realFile, content));
+    deadPaths.push(...findDeadPaths(realFile, content, home, vaultOnly ? path.dirname(path.dirname(realFile)) : null));
     return true;
+  }
+
+  function scanSkillRoots(agent, scope, active, legacy) {
+    const activeRoots = new Set(active.map(visibleRealpath).filter((dir) => dir && safeLstat(dir)?.isDirectory()));
+    const distinctLegacy = legacy.filter((dir) => !activeRoots.has(visibleRealpath(dir)));
+    const hubActive = agent.universalSkills && activeRoots.size > 0;
+    const count = (dirs, isLegacy) => dirs.reduce((sum, dir) =>
+      sum + scanSkillDir(agent.id, scope, dir, isLegacy, hubActive), 0);
+    return { active: count(active, false), legacy: count(distinctLegacy, true), distinctLegacy };
   }
 
   for (const agent of registry) {
@@ -1125,22 +1108,20 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
     const cliHit = probeSystem ? agent.bins.map((b) => findBinaryOnPath(b, pathEnv)).find(Boolean) || null : null;
     const appHit = probeSystem ? agent.apps.map((a) => findAppBundle(a, home)).find(Boolean) || null : null;
 
-    // Also count project-only evidence for detection
-    let projRuleHits = 0;
-    if (project) {
-      for (const rf of agent.projectRuleFiles(project)) {
-        if (safeExists(rf)) projRuleHits += 1;
-      }
-      for (const rd of agent.projectRuleDirs(project)) {
-        if (safeExists(rd)) projRuleHits += 1;
-      }
-    }
+    const projectActive = project ? agent.projectSkillDirs(project) : [];
+    const projectLegacy = project ? agent.projectLegacySkillDirs?.(project) ?? [] : [];
+    // Shared project skills identify the hub, not every client that can consume it.
+    const projectHit = project && [
+      ...agent.projectRuleFiles(project), ...agent.projectRuleDirs(project), ...projectLegacy,
+      ...projectActive.filter((dir) =>
+        agent.category === 'hub' || dir !== path.join(project, '.agents', 'skills')),
+    ].some(safeExists);
 
     const signals = [];
     if (configHits.length > 0) signals.push('config');
     if (cliHit) signals.push('cli');
     if (appHit) signals.push('app');
-    if (signals.length === 0 && projRuleHits > 0) signals.push('project');
+    if (signals.length === 0 && projectHit) signals.push('project');
     if (signals.length === 0) continue;
 
     for (const lr of agent.logDirs(ctx)) {
@@ -1148,18 +1129,12 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
     }
 
     const activeDirs = [...new Set(agent.activeSkillDirs(ctx))];
-    const legacyDirs = [...new Set(agent.legacySkillDirs(ctx))].filter((d) => !activeDirs.includes(d));
-
-    let activeSkillCount = 0;
-    let legacySkillCount = 0;
+    const legacyDirs = [...new Set(agent.legacySkillDirs(ctx))];
+    const userCounts = scanSkillRoots(agent, 'user', activeDirs, legacyDirs);
+    let activeSkillCount = userCounts.active;
+    let legacySkillCount = userCounts.legacy;
     let ruleCount = 0;
 
-    for (const d of activeDirs) {
-      activeSkillCount += scanSkillDir(agent.id, 'user', d, false, agent.universalSkills);
-    }
-    for (const d of legacyDirs) {
-      legacySkillCount += scanSkillDir(agent.id, 'user', d, true, agent.universalSkills);
-    }
     for (const rf of agent.ruleFiles(ctx)) {
       if (registerRuleFile(agent.id, 'user', rf)) ruleCount += 1;
     }
@@ -1170,14 +1145,9 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
     }
 
     if (project) {
-      for (const d of agent.projectSkillDirs(project)) {
-        activeSkillCount += scanSkillDir(agent.id, 'project', d, false, agent.universalSkills);
-      }
-      if (agent.projectLegacySkillDirs) {
-        for (const d of agent.projectLegacySkillDirs(project)) {
-          legacySkillCount += scanSkillDir(agent.id, 'project', d, true, agent.universalSkills);
-        }
-      }
+      const projectCounts = scanSkillRoots(agent, 'project', projectActive, projectLegacy);
+      activeSkillCount += projectCounts.active;
+      legacySkillCount += projectCounts.legacy;
       for (const rf of agent.projectRuleFiles(project)) {
         if (registerRuleFile(agent.id, 'project', rf)) ruleCount += 1;
       }
@@ -1202,24 +1172,12 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
         cli: cliHit,
         app: appHit,
         activeSkillDirs: activeDirs.filter((d) => safeExists(d)),
-        legacySkillDirs: legacyDirs.filter((d) => safeExists(d)),
+        legacySkillDirs: userCounts.distinctLegacy.filter(safeExists),
       },
     });
   }
 
-  const vaultScan = vaultDir ? scanVaultDirectory(vaultDir, home) : null;
-  if (vaultScan) {
-    for (const vr of vaultScan.vaultRules) {
-      if (!ruleByRealpath.has(vr.realpath)) ruleByRealpath.set(vr.realpath, vr);
-    }
-    for (const vs of vaultScan.vaultSkills) {
-      if (!skillByRealpath.has(vs.realpath)) skillByRealpath.set(vs.realpath, vs);
-    }
-    privacyAlerts.push(...vaultScan.privacyAlerts);
-    frontmatterIssues.push(...vaultScan.frontmatterIssues);
-    oversized.push(...vaultScan.oversized);
-    deadPaths.push(...vaultScan.deadPaths);
-  }
+  const vaultScan = vaultDir ? scanVaultDirectory(vaultDir, recordRule, recordSkill, privacyAlerts) : null;
 
   const skills = Array.from(skillByRealpath.values()).sort((a, b) => a.name.localeCompare(b.name));
   const rules = Array.from(ruleByRealpath.values()).sort((a, b) => a.realpath.localeCompare(b.realpath));
@@ -1258,7 +1216,7 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
 
   // Namespace crowding (many symlinked top-level skills pointing into one parent pack)
   const namespaceCrowding = [];
-  const hubReal = safeRealpath(path.join(home, '.agents', 'skills'));
+  const hubReal = vaultOnly ? null : safeRealpath(path.join(home, '.agents', 'skills'));
   for (const [packParent, targets] of symlinkPackGroups.entries()) {
     if (hubReal && path.resolve(packParent) === path.resolve(hubReal)) continue;
     if (targets.size >= THRESHOLDS.namespaceCrowdMin) {
@@ -1293,9 +1251,9 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
   const minMtimeMs = days > 0 ? Date.now() - days * 86400 * 1000 : 0;
   const usageCounts = new Map(skills.map((s) => [s.name, 0]));
   const lastSeen = new Map();
-  const patterns = skills.map((s) => {
-    const escaped = s.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return { name: s.name, re: new RegExp(`(?:Using|Invoked|Loaded|skill)\\s+[\`'"]?${escaped}[\`'"]?(?![A-Za-z0-9_-])`, 'i') };
+  const patterns = logRoots.size === 0 ? [] : [...usageCounts.keys()].map((name) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return { name, re: new RegExp(`(?:Using|Invoked|Loaded|skill)\\s+[\`'"]?${escaped}[\`'"]?(?![A-Za-z0-9_-])`, 'i') };
   });
   let scannedLogFiles = 0;
   for (const root of logRoots) {
@@ -1356,8 +1314,8 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
     checkReasons.push(`alwaysOnTokens=${alwaysOnTokens}>${THRESHOLDS.alwaysOnTokenBudget}`);
   }
 
-  return {
-    home,
+  return redactReport({
+    home: vaultOnly ? null : home,
     project,
     vault: vaultScan ? vaultScan.meta : null,
     probeSystem,
@@ -1367,7 +1325,7 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
     tokenBreakdown: { rules: ruleTokens, skillIndex: skillIndexTokens },
     tokenBudget: THRESHOLDS.alwaysOnTokenBudget,
     detectedAgents,
-    protectedSkipped,
+    protectedSkipped: protectedSkipped + (vaultScan?.meta.protectedSkipped ?? 0),
     skills,
     rules,
     diagnostics: {
@@ -1389,7 +1347,7 @@ function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
     },
     checkExceeded: checkReasons.length > 0,
     checkReasons,
-  };
+  }, vaultScan?.patterns ?? PRIVACY_PATTERNS);
 }
 
 function makeAnsi(enabled) {
@@ -1438,13 +1396,13 @@ function formatReport(report) {
   const highPrivacy = d.privacyAlerts.filter((x) => x.severity === 'high').length;
   const lines = [];
 
-  lines.push(c.bold('ZeroBloat · Full-Machine Agent Audit'));
+  lines.push(c.bold(report.home ? 'ZeroBloat · Full-Machine Agent Audit' : 'ZeroBloat · Vault Audit'));
   lines.push(c.dim('─'.repeat(56)));
-  lines.push(`Home       ${report.home}`);
+  if (report.home) lines.push(`Home       ${report.home}`);
   if (report.project) lines.push(`Project    ${report.project}`);
   if (report.vault) {
     lines.push(
-      `Vault      ${report.vault.dir} (rules=${report.vault.rulesCount}, skills=${report.vault.skillsCount}, blockedTerms=${report.vault.blockedTermsCount})`,
+      `Vault      ${report.vault.dir} (files=${report.vault.scannedFiles}, rules=${report.vault.rulesCount}, skills=${report.vault.skillsCount}, blockedTerms=${report.vault.blockedTermsCount})`,
     );
   }
   const barColor = report.alwaysOnTokens > report.tokenBudget ? c.red : pct >= 75 ? c.yellow : c.green;
@@ -1452,28 +1410,29 @@ function formatReport(report) {
     `Tokens     ${barColor(bar)} ${report.alwaysOnTokens.toLocaleString('en-US')} / ${report.tokenBudget.toLocaleString('en-US')} est. (${pct}%)`,
   );
   lines.push(
-    `Inventory  ${report.skills.length} unique skills · ${report.rules.length} rules · ${report.protectedSkipped} protected skipped`,
+    `Inventory  ${report.skills.length} unique skill${report.skills.length === 1 ? '' : 's'} · ${report.rules.length} rule${report.rules.length === 1 ? '' : 's'} · ${report.protectedSkipped} protected skipped`,
   );
-  lines.push(
-    c.dim(`           rules=${report.tokenBreakdown.rules.toLocaleString('en-US')}  skillIndex=${report.tokenBreakdown.skillIndex.toLocaleString('en-US')}  logs=${report.usageMeta.scannedLogFiles} files/${report.usageMeta.windowDays}d`),
-  );
+  const logSummary = report.home ? `  logs=${report.usageMeta.scannedLogFiles} files/${report.usageMeta.windowDays}d` : '';
+  lines.push(c.dim(`           rules=${report.tokenBreakdown.rules.toLocaleString('en-US')}  skillIndex=${report.tokenBreakdown.skillIndex.toLocaleString('en-US')}${logSummary}`));
 
-  lines.push('');
-  lines.push(c.bold(`Detected Agents (${report.detectedAgents.length})`));
-  if (report.detectedAgents.length === 0) {
-    lines.push(c.dim('  (none detected)'));
-  } else {
-    const nameW = Math.min(24, Math.max(12, ...report.detectedAgents.map((a) => a.name.length)));
-    const sigW = Math.max(7, ...report.detectedAgents.map((a) => a.signals.join('+').length));
-    lines.push(
-      c.dim(`  ${padRight('Agent', nameW)}  ${padRight('Signals', sigW)}  ${padRight('Mode', 9)}  ${padLeft('Active', 6)}  ${padLeft('Legacy', 6)}  ${padLeft('Rules', 5)}`),
-    );
-    for (const a of report.detectedAgents) {
-      const mode = a.universalSkills ? 'universal' : 'siloed';
-      const leg = a.legacySkillCount > 0 ? c.yellow(padLeft(a.legacySkillCount, 6)) : padLeft(a.legacySkillCount, 6);
+  if (report.home) {
+    lines.push('');
+    lines.push(c.bold(`Detected Agents (${report.detectedAgents.length})`));
+    if (report.detectedAgents.length === 0) {
+      lines.push(c.dim('  (none detected)'));
+    } else {
+      const nameW = Math.min(24, Math.max(12, ...report.detectedAgents.map((a) => a.name.length)));
+      const sigW = Math.max(7, ...report.detectedAgents.map((a) => a.signals.join('+').length));
       lines.push(
-        `  ${padRight(a.name.slice(0, nameW), nameW)}  ${padRight(a.signals.join('+'), sigW)}  ${padRight(mode, 9)}  ${padLeft(a.activeSkillCount, 6)}  ${leg}  ${padLeft(a.ruleCount, 5)}`,
+        c.dim(`  ${padRight('Agent', nameW)}  ${padRight('Signals', sigW)}  ${padRight('Mode', 9)}  ${padLeft('Active', 6)}  ${padLeft('Legacy', 6)}  ${padLeft('Rules', 5)}`),
       );
+      for (const a of report.detectedAgents) {
+        const mode = a.universalSkills ? 'universal' : 'siloed';
+        const leg = a.legacySkillCount > 0 ? c.yellow(padLeft(a.legacySkillCount, 6)) : padLeft(a.legacySkillCount, 6);
+        lines.push(
+          `  ${padRight(a.name.slice(0, nameW), nameW)}  ${padRight(a.signals.join('+'), sigW)}  ${padRight(mode, 9)}  ${padLeft(a.activeSkillCount, 6)}  ${leg}  ${padLeft(a.ruleCount, 5)}`,
+        );
+      }
     }
   }
 
@@ -1505,11 +1464,15 @@ function formatReport(report) {
   lines.push(c.dim('─'.repeat(56)));
   if (report.checkExceeded) {
     lines.push(`${c.yellow(c.bold('Status: BLOATED'))}  ${report.checkReasons.join(' · ')}`);
-    lines.push(c.cyan('Next:   Ask your agent to run ZeroBloat slim (read-only first, backup + lossless gate).'));
+    lines.push(c.cyan(highPrivacy
+      ? 'Next:   Review high-severity privacy alerts before sharing or pushing.'
+      : 'Next:   Review the flagged items with ZeroBloat slim before changing files.'));
   } else {
     lines.push(`${c.green(c.bold('Status: HEALTHY'))}  No threshold exceeded.`);
   }
-  lines.push(c.dim('Note:   Read-only scan. Session-log usage hints are advisory only.'));
+  lines.push(c.dim(report.home
+    ? 'Note:   Read-only scan. Session-log usage hints are advisory only.'
+    : 'Note:   Read-only vault scan. Review staged changes and outgoing commits separately.'));
   return lines.join('\n');
 }
 
@@ -1521,13 +1484,16 @@ Usage:
 
 Options:
   --home <dir>       Home directory to scan (default: os.homedir()).
-                     Skips PATH/app probes unless --probe-system is set.
+                     Ignores agent environment overrides. Skips PATH/app
+                     probes unless --probe-system is set.
   --project <dir>    Project directory to scan (default: process.cwd()).
-  --vault <dir>      Scan a ZeroBloat vault (skips rules/local.private.md; checks vault.json blockedTerms).
+  --vault <dir>      Include a vault alongside the machine audit.
+  --vault-only <dir> Audit just the vault. No agent, project or log discovery.
+                     Both skip rules/local.private.md and use vault.json blockedTerms.
   --no-project       Skip project-level scan.
   --probe-system     Probe PATH binaries and macOS /Applications even with --home.
   --days <n>         Advisory session-log lookback in days (default: 30).
-  --check            Exit 0 if healthy, exit 2 if bloat/issues exceed thresholds.
+  --check            Exit 0 if healthy, 1 on error, 2 on findings.
   --json             Print structured JSON output.
   --help             Show this help message.
 `);
@@ -1539,6 +1505,7 @@ function parseArgs(argv) {
     homeExplicit: false,
     project: process.cwd(),
     vaultDir: null,
+    vaultOnly: false,
     noProject: false,
     probeSystem: true,
     probeExplicit: false,
@@ -1550,6 +1517,10 @@ function parseArgs(argv) {
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
+    if (['--home', '--project', '--vault', '--vault-only', '--days'].includes(arg) &&
+        (!argv[i + 1] || argv[i + 1].startsWith('-'))) {
+      throw new Error(`Missing value for ${arg}`);
+    }
     if (arg === '--help' || arg === '-h') opts.help = true;
     else if (arg === '--json') opts.json = true;
     else if (arg === '--check') opts.check = true;
@@ -1557,26 +1528,42 @@ function parseArgs(argv) {
     else if (arg === '--probe-system') {
       opts.probeSystem = true;
       opts.probeExplicit = true;
-    } else if (arg === '--home' && argv[i + 1]) {
+    } else if (arg === '--home') {
       opts.home = path.resolve(argv[++i]);
       opts.homeExplicit = true;
-    } else if (arg === '--project' && argv[i + 1]) {
+    } else if (arg === '--project') {
       opts.project = path.resolve(argv[++i]);
-    } else if (arg === '--vault' && argv[i + 1]) {
+    } else if (arg === '--vault' || arg === '--vault-only') {
+      if (opts.vaultDir) throw new Error('Specify exactly one vault');
       opts.vaultDir = path.resolve(argv[++i]);
-    } else if (arg === '--days' && argv[i + 1]) {
-      opts.days = Number.parseInt(argv[++i], 10);
-      if (Number.isNaN(opts.days) || opts.days < 0) opts.days = THRESHOLDS.usageLogDefaultDays;
+      opts.vaultOnly = arg === '--vault-only';
+    } else if (arg === '--days') {
+      const days = argv[++i];
+      if (!/^\d+$/.test(days) || !Number.isSafeInteger(Number(days))) {
+        throw new Error('--days must be a non-negative integer');
+      }
+      opts.days = Number(days);
     } else {
       throw new Error(`Unknown or incomplete argument: ${arg}`);
     }
   }
 
+  if (opts.vaultOnly) {
+    if (opts.probeExplicit || opts.homeExplicit || argv.includes('--project')) {
+      throw new Error('--vault-only cannot be combined with --home, --project or --probe-system');
+    }
+    opts.probeSystem = false;
+    opts.noProject = true;
+  }
   if (opts.homeExplicit && !opts.probeExplicit) {
     opts.probeSystem = false;
   }
-  if (opts.noProject) {
-    opts.project = null;
+  if (opts.noProject) opts.project = null;
+  if (opts.homeExplicit && !safeLstat(safeRealpath(opts.home))?.isDirectory()) {
+    throw new Error('--home must be an existing directory');
+  }
+  if (opts.project && !safeLstat(safeRealpath(opts.project))?.isDirectory()) {
+    throw new Error('--project must be an existing directory');
   }
   return opts;
 }
@@ -1587,13 +1574,7 @@ function main() {
     printHelp();
     return;
   }
-  const report = scanMachine({
-    home: opts.home,
-    project: opts.project,
-    days: opts.days,
-    probeSystem: opts.probeSystem,
-    vaultDir: opts.vaultDir,
-  });
+  const report = scanMachine(opts);
 
   if (opts.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
@@ -1609,6 +1590,7 @@ function main() {
 try {
   main();
 } catch (err) {
-  process.stderr.write(`Error: ${err.message}\n`);
+  const message = err.syscall ? `Filesystem operation failed (${err.syscall}, ${err.code})` : err.message;
+  process.stderr.write(`Error: ${message}\n`);
   process.exitCode = 1;
 }

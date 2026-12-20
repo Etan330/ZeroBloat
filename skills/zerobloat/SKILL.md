@@ -23,7 +23,7 @@ Resolve `<skill-dir>` as the directory containing this `SKILL.md`:
 node <skill-dir>/scripts/scan.mjs --json
 ```
 
-Useful flags: `--home <dir>`, `--project <dir>`, `--vault <dir>`, `--no-project`, `--days <n>`, `--check` (exit `0` healthy / `2` bloated). The script is zero-dependency and strictly read-only.
+Use `--no-project` for the machine alone, `--vault <dir>` to include a vault, or `--vault-only <dir>` for isolated pre-push checks. With `--check`, exit `0` means no blocking findings, `1` means error and `2` means review required. See `--help` for scope options.
 
 ## Mode Router
 

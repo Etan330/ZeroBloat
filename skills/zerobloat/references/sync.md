@@ -6,13 +6,14 @@ Goal: maintain **one lean canonical source of truth** hosted in the user's **pri
 
 ```text
 ~/.zerobloat/vault/
-  vault.json              # enabledAgents, mode ("symlink" | "copy"), blockedTerms[]
+  vault.json              # local enabledAgents, mode and optional blockedTerms[]
+  vault.example.json      # shareable settings template with an empty blocklist
   rules/
     global.md             # shared cross-agent, cross-machine rules
     local.private.md      # gitignored! work/machine-only rules (never pushed)
   skills/
     <skill-name>/         # canonical skill folders (symlinked/copied to agents)
-  .gitignore              # ignores local.private.md, .DS_Store, *.log, .env*
+  .gitignore              # ignores vault.json, rules/local.private.md, .DS_Store, *.log, .env*
   README.md               # brief human reminder + restore steps
 ```
 
@@ -20,7 +21,8 @@ Goal: maintain **one lean canonical source of truth** hosted in the user's **pri
 
 1. Run `node <skill-dir>/scripts/scan.mjs --json` to discover installed agents on this machine.
 2. Propose the Vault layout and initial `vault.json` (listing detected agents, default `mode: "symlink"`, and asking for any company/project `blockedTerms` such as internal codenames, hostnames, or repo prefixes).
-3. Wait for approval, then create `~/.zerobloat/vault/`, initialize Git (`git init -b main`), and create `.gitignore` (must ignore `rules/local.private.md`, `.DS_Store`, `*.log`, `.env*`).
+3. Wait for approval, then create `~/.zerobloat/vault/`, initialize Git (`git init -b main`), and create `.gitignore` (must ignore `vault.json`, `rules/local.private.md`, `.DS_Store`, `*.log`, `.env*`).
+   Keep private blocklists local. Commit only a sanitized `vault.example.json` containing `"blockedTerms": []`. For existing vaults, check whether either private file is already tracked and resolve that with the user before syncing. Adding a file to `.gitignore` does not untrack it.
 4. When the user wants GitHub hosting (verify `gh auth status` first):
    - Always create a **private** repo explicitly after user approval:
      ```bash
@@ -38,16 +40,16 @@ Goal: maintain **one lean canonical source of truth** hosted in the user's **pri
 
 Before **every** `git commit` / `git push` from `~/.zerobloat/vault/`:
 
-1. Run privacy scan on the vault:
+1. Confirm this is the intended private remote. From the vault root, inspect `git status --short` and run `git ls-files -- vault.json rules/local.private.md`. Stop if either local file is tracked. Confirm the intended local blocklist is present before relying on it.
+2. Run the isolated working-tree check.
    ```bash
-   node <skill-dir>/scripts/scan.mjs --vault ~/.zerobloat/vault --no-project --check --json
+   node <skill-dir>/scripts/scan.mjs --vault-only ~/.zerobloat/vault --check --json
    ```
-   (Reads `vault.json` `blockedTerms` automatically and skips gitignored `rules/local.private.md`; exits `2` on any high-severity finding, always masking matched values so raw secrets are never echoed.)
-2. **Hard stop on any high-severity hit** (API keys, tokens, private keys, hardcoded `/Users/...` or `/home/...` paths, or `blockedTerms`). Replace with generic placeholders (`~`, `$ENV_VAR`, `<repo-root>`) or move machine-specific content into `rules/local.private.md`.
-3. Review medium hits (LAN IPs, emails) with the user.
-4. Show `git status` and `git diff --staged` (redacting any secrets if found) and ask for explicit approval before `git commit` and `git push`.
+   This checks text in the vault, including hidden files and scripts. It inspects symlink target strings without following links. Protected directories, files containing NUL bytes and `rules/local.private.md` are excluded. The optional `vault.json` blocklist is excluded from matching itself.
+3. **Stop on errors (exit 1) or blocking findings (exit 2).** Review `checkReasons`. Resolve high-severity matches such as keys, hardcoded home paths or blocked terms. Use environment variables, placeholders or machine-local rules. Review medium-severity matches with the user, even on exit 0.
+4. Inspect the actual staged diff before committing and the full outgoing commit range before pushing. The scan only covers the working tree. Check for staged content that differs from disk, earlier commits, and excluded or binary files. Never print secrets. Show a redacted summary and obtain explicit approval for the commit and push.
 
-> Disclaimer: Pattern checks catch common plaintext leaks only — they do not replace full security auditing or secret scanning.
+Pattern checks can miss private data. Reports retain local file paths. Keep them local unless reviewed and redacted.
 
 ## 5. Symlink-Loop-Safe Multi-Agent Projection
 
@@ -78,7 +80,7 @@ Projection is driven by `detectedAgents` from `scan.mjs --json` — **dry-run fi
 
 - **New machine**:
   1. `git clone <private-repo-url> ~/.zerobloat/vault`
-  2. Run `node <skill-dir>/scripts/scan.mjs --json` to detect which agents exist on this machine.
+  2. After approval, create the ignored local `vault.json` from the shared example and configure this machine’s blocklist. Run `node <skill-dir>/scripts/scan.mjs --json` to detect the agents.
   3. Follow Section 5 (dry-run → confirm → backup existing local configs → project).
 - **Routine pull**: `git -C ~/.zerobloat/vault pull --ff-only` (if diverged, stop and show the diff rather than force-pulling).
 - **Routine push** (e.g. after `slim` or `absorb`): always pass Section 4 Desensitization Gate first.

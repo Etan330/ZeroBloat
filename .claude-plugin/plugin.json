@@ -1,7 +1,7 @@
 {
   "name": "zerobloat",
-  "description": "Turn sprawling rules and skills across 40+ AI agents into one lean, lossless setup — discover, slim, absorb, and sync via a private GitHub vault.",
-  "version": "0.1.0",
+  "description": "Audit rules and skills across 40+ AI coding tools, compare duplicates and check a private vault before syncing.",
+  "version": "0.2.0",
   "author": {
     "name": "Etan330"
   },

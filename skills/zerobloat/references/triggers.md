@@ -22,6 +22,7 @@ Run a quick check whenever entropy usually spikes:
 
 Schedule **only** the read-only scanner with `--check --no-project`:
 - Exit code `0` = healthy (stay quiet).
+- Exit code `1` = scan error (notify the user that the check could not complete).
 - Exit code `2` = threshold exceeded (notify the user to trigger `zerobloat` interactively).
 - **Hard policy**: scheduled jobs **never** edit, quarantine, delete, or `git push` anything.
 
@@ -33,7 +34,7 @@ Use the `/automation` flow with a weekly cadence (e.g. Monday 09:00 local time):
 
 - **Cron**: `0 9 * * 1`
 - **Prompt** (self-contained):
-  > Run `node <scan-script> --check --no-project --json` (strictly read-only — do not modify, move, delete, or push any files). If exit code is 0, briefly confirm healthy status and stop. If exit code is 2, summarize `alwaysOnTokens`, `checkReasons`, and the top 3 concrete issues with paths, then ask me if I want to run ZeroBloat `slim` interactively.
+  > Run `node <scan-script> --check --no-project --json` (strictly read-only — do not modify, move, delete, or push any files). If exit code is 0, briefly confirm healthy status and stop. If exit code is 1, report the scan error. If exit code is 2, summarize `alwaysOnTokens`, `checkReasons`, and the top 3 concrete issues with paths, then ask me if I want to run ZeroBloat `slim` interactively.
 
 ### Option B — macOS `launchd` (`~/Library/LaunchAgents/io.zerobloat.checkup.plist`)
 

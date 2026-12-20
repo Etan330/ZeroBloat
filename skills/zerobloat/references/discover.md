@@ -8,7 +8,9 @@ Use this playbook on first run, when the user asks "what AI agents/rules/skills 
 node <skill-dir>/scripts/scan.mjs --json
 ```
 
-- Pass `--no-project` for a global-only machine view.
+- Pass `--no-project` for a global-only machine view. With `--home <dir>`, the scanner ignores agent-specific environment overrides and skips system probes unless you add `--probe-system`. Linked skills and rules may resolve outside the selected home.
+- Use `--vault-only <dir>` for isolated vault checks. The older `--vault <dir>` includes machine discovery and can surface unrelated findings.
+- Treat a lone `project` signal as evidence of a project configuration. A project with only `.agents/skills` identifies the shared hub. Check installation separately before projecting files.
 - Do **not** read every `SKILL.md` or rule file into context during discovery — rely on the scanner's structured JSON so discovery stays fast and token-cheap.
 - The scanner uses 3-signal detection inspired by Orca: **config footprint**, **CLI binary on `PATH`**, and **macOS `.app` bundle** across 40+ agents (plus `orca` itself as an orchestrator).
 
@@ -30,10 +32,10 @@ Explain the architecture in 2–4 plain bullets:
 
 ## 3. Surface the Bloat Scorecard
 
-Report `alwaysOnTokens` (clearly labeled **estimated**: ~1 token per CJK char, ~1 token per 4 non-CJK chars) vs `tokenBudget`, broken down into `rules` + `skillIndex`.
+Report `alwaysOnTokens` vs `tokenBudget`, broken down into `rules` + `skillIndex`. This inventory estimate uses about one token per CJK character and one per four other characters. Actual loading depends on the client.
 
 Then list objective diagnostic counts (only non-zero categories, highest impact first):
-- `nameCollisions` / `exactDuplicates` — competing or copied skills at distinct realpaths
+- `nameCollisions` / `exactDuplicates` — different files with the same name or identical normalized `SKILL.md` text. A pair can appear in both lists. Other folder contents are not compared.
 - `legacyLeftovers` — old copies still sitting in legacy dirs while `~/.agents/skills` is active
 - `namespaceCrowding` — ≥5 top-level skill symlinks resolving inside one parent pack directory (inflating startup context)
 - `descriptionOverlaps` — EN/CJK trigger collisions between differently named skills
@@ -41,7 +43,7 @@ Then list objective diagnostic counts (only non-zero categories, highest impact 
 - `frontmatterIssues` / `brokenSymlinks` / `deadPaths` — broken wiring or stale path references
 - `privacyAlerts` — masked hits for secrets, hardcoded home paths, or LAN IPs (never print raw values)
 
-Note `usageMeta` briefly: session-log counts are **advisory only**; never propose deletion solely from zero hits.
+Explain that `usageMeta` counts are advisory. Never propose deletion solely from zero hits. Reports can contain local paths, so redact them before sharing.
 
 ## 4. Pick Top 3 Highest-Leverage Actions & Stop
 

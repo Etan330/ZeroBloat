@@ -23,7 +23,7 @@ Assign every flagged item one clear disposition: **Keep**, **Condense**, **Merge
 
 1. **Exact Duplicates & Name Collisions**
    - Pick **one canonical owner** (prefer `~/.agents/skills/` for universal visibility, or the user's vault once set up).
-   - For exact duplicates: quarantine redundant copies; replace siloed agent entries with symlinks to the canonical owner.
+   - `exactDuplicates` compares only normalized `SKILL.md` text. Compare the full folders, including scripts, references, assets and symlink targets. If anything differs, preserve each unique capability and use the merge review below. Only quarantine a verified redundant copy after approval, then link the siloed agent to its canonical owner.
    - For name collisions with different content: diff both versions, merge unique load-bearing rules into the canonical owner, quarantine the looser copy.
 2. **Legacy Leftovers**
    - When `~/.agents/skills/` is active and a non-symlink copy sits in a legacy dir (e.g. `~/.codex/skills`, `~/.cursor/skills`, `~/.gemini/skills`): diff against the universal version, confirm nothing unique lives only in the legacy copy, then quarantine the legacy dir.
