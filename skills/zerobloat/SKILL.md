@@ -23,7 +23,7 @@ Resolve `<skill-dir>` as the directory containing this `SKILL.md`:
 node <skill-dir>/scripts/scan.mjs --json
 ```
 
-Useful flags: `--home <dir>`, `--project <dir>`, `--no-project`, `--days <n>`, `--check` (exit `0` healthy / `2` bloated). The script is zero-dependency and strictly read-only.
+Useful flags: `--home <dir>`, `--project <dir>`, `--vault <dir>`, `--no-project`, `--days <n>`, `--check` (exit `0` healthy / `2` bloated). The script is zero-dependency and strictly read-only.
 
 ## Mode Router
 

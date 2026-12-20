@@ -1,0 +1,21 @@
+{
+  "name": "zerobloat",
+  "description": "Turn sprawling rules and skills across 40+ AI agents into one lean, lossless setup — discover, slim, absorb, and sync via a private GitHub vault.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Etan330"
+  },
+  "homepage": "https://github.com/Etan330/ZeroBloat",
+  "repository": "https://github.com/Etan330/ZeroBloat",
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "zerobloat",
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "cursor",
+    "antigravity",
+    "sync"
+  ]
+}

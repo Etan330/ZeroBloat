@@ -681,12 +681,27 @@ function findDeadPaths(filePath, content, home) {
   return dead;
 }
 
-function scanPrivacyAlerts(filePath, content) {
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function scanPrivacyAlerts(filePath, content, blockedTerms = []) {
   const alerts = [];
   const lines = normalizeNewlines(content).split('\n');
+  const termPatterns = blockedTerms
+    .map((t) => String(t || '').trim())
+    .filter(Boolean)
+    .map((term, idx) => ({
+      id: `blocked-term-${idx + 1}`,
+      severity: 'high',
+      label: 'Vault blocked term',
+      re: new RegExp(escapeRegex(term), 'gi'),
+    }));
+  const patterns = [...PRIVACY_PATTERNS, ...termPatterns];
+
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    for (const pat of PRIVACY_PATTERNS) {
+    for (const pat of patterns) {
       pat.re.lastIndex = 0;
       const matches = line.match(pat.re);
       if (!matches) continue;
@@ -703,6 +718,161 @@ function scanPrivacyAlerts(filePath, content) {
     }
   }
   return alerts;
+}
+
+function scanVaultDirectory(vaultDir, home) {
+  const absVault = path.resolve(vaultDir);
+  if (!fs.existsSync(absVault)) {
+    throw new Error(`Vault directory not found: ${absVault}`);
+  }
+
+  let blockedTerms = [];
+  const configPath = path.join(absVault, 'vault.json');
+  if (fs.existsSync(configPath)) {
+    try {
+      const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      if (Array.isArray(cfg.blockedTerms)) {
+        blockedTerms = cfg.blockedTerms.map((t) => String(t || '').trim()).filter(Boolean);
+      }
+    } catch {
+      blockedTerms = [];
+    }
+  }
+
+  const rulesDir = path.join(absVault, 'rules');
+  const skillsDir = path.join(absVault, 'skills');
+  const vaultRules = [];
+  const vaultSkills = [];
+  const privacyAlerts = [];
+  const frontmatterIssues = [];
+  const oversized = [];
+  const deadPaths = [];
+
+  for (const filePath of listRuleFilesInDir(rulesDir)) {
+    if (path.basename(filePath) === 'local.private.md') continue;
+    let content;
+    try {
+      content = fs.readFileSync(filePath, 'utf8');
+    } catch {
+      continue;
+    }
+    const lineCount = countLines(content);
+    const tokens = estimateTokens(content);
+    vaultRules.push({
+      name: path.basename(filePath),
+      realpath: filePath,
+      paths: [filePath],
+      agents: ['vault'],
+      scopes: ['vault'],
+      lineCount,
+      tokens,
+      contentHash: sha256Normalized(content),
+    });
+    if (lineCount > THRESHOLDS.ruleMaxLines) {
+      oversized.push({ kind: 'rule', name: path.basename(filePath), path: filePath, value: lineCount, limit: THRESHOLDS.ruleMaxLines });
+    }
+    deadPaths.push(...findDeadPaths(filePath, content, home));
+    privacyAlerts.push(...scanPrivacyAlerts(filePath, content, blockedTerms));
+  }
+
+  if (fs.existsSync(skillsDir)) {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(skillsDir, { withFileTypes: true });
+    } catch {
+      entries = [];
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || isProtectedPath(path.join(skillsDir, entry.name))) continue;
+      const entryDir = path.join(skillsDir, entry.name);
+      const realDir = safeRealpath(entryDir);
+      if (!realDir) continue;
+      const st = safeLstat(realDir);
+      if (!st || !st.isDirectory()) continue;
+
+      // Scan markdown files inside the skill directory for privacy leaks
+      const stack = [realDir];
+      while (stack.length > 0) {
+        const cur = stack.pop();
+        let children = [];
+        try {
+          children = fs.readdirSync(cur, { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        for (const ch of children) {
+          if (ch.name.startsWith('.') || isProtectedPath(path.join(cur, ch.name))) continue;
+          const full = path.join(cur, ch.name);
+          if (ch.isDirectory()) {
+            stack.push(full);
+          } else if (ch.isFile()) {
+            try {
+              const buf = fs.readFileSync(full);
+              if (buf.includes(0)) continue;
+              const text = buf.toString('utf8');
+              privacyAlerts.push(...scanPrivacyAlerts(full, text, blockedTerms));
+              if (path.basename(full) === 'SKILL.md' && cur === realDir) {
+                const fm = parseFrontmatter(text);
+                const name = fm.ok && fm.data.name ? String(fm.data.name).trim() : entry.name;
+                const description = fm.ok && fm.data.description ? String(fm.data.description).trim() : '';
+                const lineCount = countLines(text);
+                const frontmatterOk = fm.ok && Boolean(fm.data.name) && Boolean(fm.data.description);
+                const frontmatterError = !fm.ok
+                  ? fm.error
+                  : !fm.data.name
+                    ? 'Missing name field'
+                    : !fm.data.description
+                      ? 'Missing description field'
+                      : null;
+                vaultSkills.push({
+                  name,
+                  dirName: entry.name,
+                  description,
+                  realpath: full,
+                  realDir,
+                  paths: [full],
+                  agents: ['vault'],
+                  scopes: ['vault'],
+                  lineCount,
+                  totalTokens: estimateTokens(text),
+                  indexTokens: estimateTokens(`${name}: ${description}`),
+                  contentHash: sha256Normalized(text),
+                  frontmatterOk,
+                  frontmatterError,
+                  usage: { seen: false, hits: 0, lastSeenAt: null, advisory: true },
+                });
+                if (!frontmatterOk) frontmatterIssues.push({ name, path: full, error: frontmatterError });
+                if (lineCount > THRESHOLDS.skillMaxLines) {
+                  oversized.push({ kind: 'skill', name, path: full, value: lineCount, limit: THRESHOLDS.skillMaxLines });
+                }
+                if (description.length > THRESHOLDS.descriptionMaxChars) {
+                  oversized.push({ kind: 'description', name, path: full, value: description.length, limit: THRESHOLDS.descriptionMaxChars });
+                }
+              }
+            } catch {
+              continue;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    meta: {
+      dir: absVault,
+      rulesCount: vaultRules.length,
+      skillsCount: vaultSkills.length,
+      blockedTermsCount: blockedTerms.length,
+      skipped: ['rules/local.private.md'],
+    },
+    vaultRules,
+    vaultSkills,
+    privacyAlerts,
+    frontmatterIssues,
+    oversized,
+    deadPaths,
+  };
 }
 
 function listRuleFilesInDir(dirPath) {
@@ -746,7 +916,7 @@ function listFilesRecursive(dirPath, maxFiles, minMtimeMs) {
   return results;
 }
 
-function scanMachine({ home, project, days, probeSystem }) {
+function scanMachine({ home, project, days, probeSystem, vaultDir = null }) {
   const ctx = { home, env: process.env };
   const registry = buildAgentRegistry();
   const pathEnv = probeSystem ? process.env.PATH || '' : '';
@@ -1037,6 +1207,20 @@ function scanMachine({ home, project, days, probeSystem }) {
     });
   }
 
+  const vaultScan = vaultDir ? scanVaultDirectory(vaultDir, home) : null;
+  if (vaultScan) {
+    for (const vr of vaultScan.vaultRules) {
+      if (!ruleByRealpath.has(vr.realpath)) ruleByRealpath.set(vr.realpath, vr);
+    }
+    for (const vs of vaultScan.vaultSkills) {
+      if (!skillByRealpath.has(vs.realpath)) skillByRealpath.set(vs.realpath, vs);
+    }
+    privacyAlerts.push(...vaultScan.privacyAlerts);
+    frontmatterIssues.push(...vaultScan.frontmatterIssues);
+    oversized.push(...vaultScan.oversized);
+    deadPaths.push(...vaultScan.deadPaths);
+  }
+
   const skills = Array.from(skillByRealpath.values()).sort((a, b) => a.name.localeCompare(b.name));
   const rules = Array.from(ruleByRealpath.values()).sort((a, b) => a.realpath.localeCompare(b.realpath));
 
@@ -1175,6 +1359,7 @@ function scanMachine({ home, project, days, probeSystem }) {
   return {
     home,
     project,
+    vault: vaultScan ? vaultScan.meta : null,
     probeSystem,
     scannedAt: new Date().toISOString(),
     alwaysOnTokens,
@@ -1207,42 +1392,124 @@ function scanMachine({ home, project, days, probeSystem }) {
   };
 }
 
+function makeAnsi(enabled) {
+  const wrap = (code) => (s) => (enabled ? `\x1b[${code}m${s}\x1b[0m` : String(s));
+  return {
+    bold: wrap('1'),
+    dim: wrap('2'),
+    green: wrap('32'),
+    yellow: wrap('33'),
+    red: wrap('31'),
+    cyan: wrap('36'),
+  };
+}
+
+function renderBudgetBar(used, budget, width = 20) {
+  const ratio = budget > 0 ? Math.min(1, used / budget) : 0;
+  const filled = Math.round(ratio * width);
+  const empty = Math.max(0, width - filled);
+  return `[${'█'.repeat(filled)}${'░'.repeat(empty)}]`;
+}
+
+function padRight(str, len) {
+  const s = String(str);
+  return s.length >= len ? s : s + ' '.repeat(len - s.length);
+}
+
+function padLeft(str, len) {
+  const s = String(str);
+  return s.length >= len ? s : ' '.repeat(len - s.length) + s;
+}
+
+function shortPath(p, home) {
+  if (!p) return '';
+  if (home && p.startsWith(home + path.sep)) {
+    return `~/${p.slice(home.length + 1)}`;
+  }
+  return p;
+}
+
 function formatReport(report) {
+  const color = Boolean(process.stdout.isTTY && !process.env.NO_COLOR);
+  const c = makeAnsi(color);
   const d = report.diagnostics;
+  const pct = report.tokenBudget > 0 ? Math.round((report.alwaysOnTokens / report.tokenBudget) * 100) : 0;
+  const bar = renderBudgetBar(report.alwaysOnTokens, report.tokenBudget);
+  const highPrivacy = d.privacyAlerts.filter((x) => x.severity === 'high').length;
   const lines = [];
-  lines.push('ZeroBloat Read-Only Scan Report');
-  lines.push('='.repeat(34));
-  lines.push(`Home:    ${report.home}`);
-  if (report.project) lines.push(`Project: ${report.project}`);
-  lines.push(
-    `Always-on tokens (est.): ${report.alwaysOnTokens} / ${report.tokenBudget} (rules=${report.tokenBreakdown.rules}, skillIndex=${report.tokenBreakdown.skillIndex})`,
-  );
-  lines.push(
-    `Unique assets: ${report.skills.length} skills, ${report.rules.length} rules (protected skipped: ${report.protectedSkipped})`,
-  );
-  lines.push('');
-  lines.push(`Detected Agents (${report.detectedAgents.length}):`);
-  for (const a of report.detectedAgents) {
-    const mode = a.universalSkills ? 'universal' : 'siloed';
+
+  lines.push(c.bold('ZeroBloat · Full-Machine Agent Audit'));
+  lines.push(c.dim('─'.repeat(56)));
+  lines.push(`Home       ${report.home}`);
+  if (report.project) lines.push(`Project    ${report.project}`);
+  if (report.vault) {
     lines.push(
-      `  - ${a.name} [${a.id}] (${a.signals.join('+')}, ${mode}): activeSkills=${a.activeSkillCount}, legacy=${a.legacySkillCount}, rules=${a.ruleCount}`,
+      `Vault      ${report.vault.dir} (rules=${report.vault.rulesCount}, skills=${report.vault.skillsCount}, blockedTerms=${report.vault.blockedTermsCount})`,
     );
   }
+  const barColor = report.alwaysOnTokens > report.tokenBudget ? c.red : pct >= 75 ? c.yellow : c.green;
+  lines.push(
+    `Tokens     ${barColor(bar)} ${report.alwaysOnTokens.toLocaleString('en-US')} / ${report.tokenBudget.toLocaleString('en-US')} est. (${pct}%)`,
+  );
+  lines.push(
+    `Inventory  ${report.skills.length} unique skills · ${report.rules.length} rules · ${report.protectedSkipped} protected skipped`,
+  );
+  lines.push(
+    c.dim(`           rules=${report.tokenBreakdown.rules.toLocaleString('en-US')}  skillIndex=${report.tokenBreakdown.skillIndex.toLocaleString('en-US')}  logs=${report.usageMeta.scannedLogFiles} files/${report.usageMeta.windowDays}d`),
+  );
+
   lines.push('');
-  lines.push('Diagnostics:');
-  lines.push(`  - Exact duplicates:     ${d.exactDuplicates.length}`);
-  lines.push(`  - Name collisions:      ${d.nameCollisions.length}`);
-  lines.push(`  - Legacy leftovers:     ${d.legacyLeftovers.length}`);
-  lines.push(`  - Namespace crowding:   ${d.namespaceCrowding.length}`);
-  lines.push(`  - Description overlaps: ${d.descriptionOverlaps.length}`);
-  lines.push(`  - Oversized files/desc: ${d.oversized.length}`);
-  lines.push(`  - Frontmatter issues:   ${d.frontmatterIssues.length}`);
-  lines.push(`  - Broken symlinks:      ${d.brokenSymlinks.length}`);
-  lines.push(`  - Dead local paths:     ${d.deadPaths.length}`);
-  lines.push(`  - Privacy alerts:       ${d.privacyAlerts.length} (high=${d.privacyAlerts.filter((x) => x.severity === 'high').length})`);
+  lines.push(c.bold(`Detected Agents (${report.detectedAgents.length})`));
+  if (report.detectedAgents.length === 0) {
+    lines.push(c.dim('  (none detected)'));
+  } else {
+    const nameW = Math.min(24, Math.max(12, ...report.detectedAgents.map((a) => a.name.length)));
+    const sigW = Math.max(7, ...report.detectedAgents.map((a) => a.signals.join('+').length));
+    lines.push(
+      c.dim(`  ${padRight('Agent', nameW)}  ${padRight('Signals', sigW)}  ${padRight('Mode', 9)}  ${padLeft('Active', 6)}  ${padLeft('Legacy', 6)}  ${padLeft('Rules', 5)}`),
+    );
+    for (const a of report.detectedAgents) {
+      const mode = a.universalSkills ? 'universal' : 'siloed';
+      const leg = a.legacySkillCount > 0 ? c.yellow(padLeft(a.legacySkillCount, 6)) : padLeft(a.legacySkillCount, 6);
+      lines.push(
+        `  ${padRight(a.name.slice(0, nameW), nameW)}  ${padRight(a.signals.join('+'), sigW)}  ${padRight(mode, 9)}  ${padLeft(a.activeSkillCount, 6)}  ${leg}  ${padLeft(a.ruleCount, 5)}`,
+      );
+    }
+  }
+
   lines.push('');
-  lines.push(`Status: ${report.checkExceeded ? `BLOATED (${report.checkReasons.join(', ')})` : 'HEALTHY'}`);
-  lines.push(`Usage logs scanned: ${report.usageMeta.scannedLogFiles} files (${report.usageMeta.windowDays}d advisory window).`);
+  lines.push(c.bold('Diagnostics'));
+  const rows = [
+    ['Exact duplicates', d.exactDuplicates.length, d.exactDuplicates.slice(0, 3).map((x) => `${x.items[0].name} (${x.items.length} copies)`)],
+    ['Name collisions', d.nameCollisions.length, d.nameCollisions.slice(0, 3).map((x) => `${x.name} (${x.items.length} paths)`)],
+    ['Legacy leftovers', d.legacyLeftovers.length, d.legacyLeftovers.slice(0, 3).map((x) => `${x.name} @ ${shortPath(x.path, report.home)}`)],
+    ['Namespace crowding', d.namespaceCrowding.length, d.namespaceCrowding.slice(0, 3).map((x) => `${x.count} links -> ${shortPath(x.packDir, report.home)}`)],
+    ['Description overlaps', d.descriptionOverlaps.length, d.descriptionOverlaps.slice(0, 3).map((x) => `${x.a.name} <-> ${x.b.name} (${x.jaccard})`)],
+    ['Oversized files/desc', d.oversized.length, d.oversized.slice(0, 3).map((x) => `${x.name} (${x.kind}: ${x.value} > ${x.limit})`)],
+    ['Frontmatter issues', d.frontmatterIssues.length, d.frontmatterIssues.slice(0, 3).map((x) => `${x.name}: ${x.error}`)],
+    ['Broken symlinks', d.brokenSymlinks.length, d.brokenSymlinks.slice(0, 3).map((x) => `${x.name} -> ${x.target}`)],
+    ['Dead local paths', d.deadPaths.length, d.deadPaths.slice(0, 3).map((x) => `${shortPath(x.file, report.home)}:${x.line} -> ${x.target}`)],
+    ['Privacy alerts', d.privacyAlerts.length, d.privacyAlerts.slice(0, 3).map((x) => `[${x.severity}] ${x.label} (${x.masked}) @ ${shortPath(x.file, report.home)}:${x.line}`)],
+  ];
+
+  for (const [label, count, samples] of rows) {
+    const badge = count === 0 ? c.green(padLeft(0, 3)) : c.yellow(padLeft(count, 3));
+    const suffix = label === 'Privacy alerts' && highPrivacy > 0 ? c.red(` (high=${highPrivacy})`) : '';
+    lines.push(`  ${badge}  ${label}${suffix}`);
+    for (const s of samples) {
+      lines.push(c.dim(`         · ${s}`));
+    }
+  }
+
+  lines.push('');
+  lines.push(c.dim('─'.repeat(56)));
+  if (report.checkExceeded) {
+    lines.push(`${c.yellow(c.bold('Status: BLOATED'))}  ${report.checkReasons.join(' · ')}`);
+    lines.push(c.cyan('Next:   Ask your agent to run ZeroBloat slim (read-only first, backup + lossless gate).'));
+  } else {
+    lines.push(`${c.green(c.bold('Status: HEALTHY'))}  No threshold exceeded.`);
+  }
+  lines.push(c.dim('Note:   Read-only scan. Session-log usage hints are advisory only.'));
   return lines.join('\n');
 }
 
@@ -1256,6 +1523,7 @@ Options:
   --home <dir>       Home directory to scan (default: os.homedir()).
                      Skips PATH/app probes unless --probe-system is set.
   --project <dir>    Project directory to scan (default: process.cwd()).
+  --vault <dir>      Scan a ZeroBloat vault (skips rules/local.private.md; checks vault.json blockedTerms).
   --no-project       Skip project-level scan.
   --probe-system     Probe PATH binaries and macOS /Applications even with --home.
   --days <n>         Advisory session-log lookback in days (default: 30).
@@ -1270,6 +1538,7 @@ function parseArgs(argv) {
     home: os.homedir(),
     homeExplicit: false,
     project: process.cwd(),
+    vaultDir: null,
     noProject: false,
     probeSystem: true,
     probeExplicit: false,
@@ -1293,6 +1562,8 @@ function parseArgs(argv) {
       opts.homeExplicit = true;
     } else if (arg === '--project' && argv[i + 1]) {
       opts.project = path.resolve(argv[++i]);
+    } else if (arg === '--vault' && argv[i + 1]) {
+      opts.vaultDir = path.resolve(argv[++i]);
     } else if (arg === '--days' && argv[i + 1]) {
       opts.days = Number.parseInt(argv[++i], 10);
       if (Number.isNaN(opts.days) || opts.days < 0) opts.days = THRESHOLDS.usageLogDefaultDays;
@@ -1321,6 +1592,7 @@ function main() {
     project: opts.project,
     days: opts.days,
     probeSystem: opts.probeSystem,
+    vaultDir: opts.vaultDir,
   });
 
   if (opts.json) {

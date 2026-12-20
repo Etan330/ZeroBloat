@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This repository ships **ZeroBloat**, a deep Agent Skill (`skills/zerobloat/`) with one zero-dependency read-only scanner (`skills/zerobloat/scripts/scan.mjs`) covering the closed loop: `discover` → `slim` → `absorb` → `sync` → `triggers`.
+This repository ships **ZeroBloat**, a deep Agent Skill (`skills/zerobloat/`) with one zero-dependency read-only scanner (`skills/zerobloat/scripts/scan.mjs`), a native installer (`install.sh`), and a plugin manifest (`.claude-plugin/plugin.json`), covering the closed loop: `discover` → `slim` → `absorb` → `sync` → `triggers`.
 
 ## Maintainer rules
 

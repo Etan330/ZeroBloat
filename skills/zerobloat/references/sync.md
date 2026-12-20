@@ -40,9 +40,9 @@ Before **every** `git commit` / `git push` from `~/.zerobloat/vault/`:
 
 1. Run privacy scan on the vault:
    ```bash
-   node <skill-dir>/scripts/scan.mjs --home ~/.zerobloat/vault --no-project --json
+   node <skill-dir>/scripts/scan.mjs --vault ~/.zerobloat/vault --no-project --check --json
    ```
-   (Also inspect `diagnostics.privacyAlerts` and run a case-insensitive grep for every entry in `vault.json` `blockedTerms` across tracked/staged files, never echoing raw secret values.)
+   (Reads `vault.json` `blockedTerms` automatically and skips gitignored `rules/local.private.md`; exits `2` on any high-severity finding, always masking matched values so raw secrets are never echoed.)
 2. **Hard stop on any high-severity hit** (API keys, tokens, private keys, hardcoded `/Users/...` or `/home/...` paths, or `blockedTerms`). Replace with generic placeholders (`~`, `$ENV_VAR`, `<repo-root>`) or move machine-specific content into `rules/local.private.md`.
 3. Review medium hits (LAN IPs, emails) with the user.
 4. Show `git status` and `git diff --staged` (redacting any secrets if found) and ask for explicit approval before `git commit` and `git push`.
