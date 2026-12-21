@@ -2,146 +2,248 @@
 
 # ZeroBloat
 
-**Find duplicate skills, name collisions and privacy risks across 40+ AI coding tools.**
+**Your AI agents aren't getting dumber. They're drowning in stale, colliding rules.**
 
-[![Version](https://img.shields.io/badge/version-0.2.0-2563eb.svg?style=flat-square)](.claude-plugin/plugin.json)
+An **Agent Skill** + zero-dependency, read-only scanner for **Claude Code, Codex, Cursor, Antigravity & 40+ AI coding tools** — discover, slim losslessly, absorb incrementally, and sync via a private GitHub vault.
+
+[![CI](https://github.com/Etan330/ZeroBloat/actions/workflows/test.yml/badge.svg)](https://github.com/Etan330/ZeroBloat/actions/workflows/test.yml)
+[![Release](https://img.shields.io/badge/release-v0.2.1-2563eb.svg?style=flat-square)](https://github.com/Etan330/ZeroBloat/releases/tag/v0.2.1)
+[![Agent Skill](https://img.shields.io/badge/Agent%20Skill-45%20lines-7c3aed.svg?style=flat-square)](skills/zerobloat/SKILL.md)
+[![Agents Detected](https://img.shields.io/badge/Agents-40%2B-0f172a.svg?style=flat-square)](#orca-inspired-discovery-40-tools)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-16a34a.svg?style=flat-square)](#repository-layout)
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg?style=flat-square)](LICENSE)
-[![Node.js](https://img.shields.io/badge/Node.js-20%2B-16a34a.svg?style=flat-square)](skills/zerobloat/scripts/scan.mjs)
-[![Read-only scanner](https://img.shields.io/badge/Scanner-Read--only-0f172a.svg?style=flat-square)](#what-the-scanner-reads)
 
 **English** · [简体中文](README.zh-CN.md)
 
 </div>
 
-ZeroBloat pairs a [read-only Node.js scanner](skills/zerobloat/scripts/scan.mjs) with an [Agent Skill](skills/zerobloat/SKILL.md). Run the scanner locally with no packages, API keys or model calls. Ask your agent to explain the findings, compare competing instructions and propose changes for your approval.
+---
 
-**New in v0.2.0** · Check a vault in isolation with `--vault-only`. Invalid vault settings now stop the scan. Reports mask sensitive matches in skill descriptions and diagnostics. Uninstall keeps your checkout and moves matching links into quarantine.
+```text
+ZeroBloat · Full-Machine Agent Audit
+────────────────────────────────────────────────────────
+Home       /Users/you
+Tokens     [████████████████████] 4,620 / 4,000 est. (116%)
+Inventory  38 unique skills · 6 rules · 12 protected skipped
+           rules=2,940  skillIndex=1,680  logs=84 files/30d
 
-## Try a scan
+Detected Agents (8)
+  Agent                   Signals          Mode       Active  Legacy  Rules
+  Shared Hub (~/.agents)  config           universal      31       0      1
+  Claude Code             config+cli+app   siloed         29       0      2
+  Codex                   config+cli       universal      31       6      1
+  Antigravity             config+app       siloed         18       2      1
+  Cursor                  config+cli+app   universal      31       3      1
+  Windsurf                config+app       universal      31       0      1
+  OpenCode                config+cli       universal      31       0      1
+  Orca (Orchestrator)     config+app       universal       0       0      0
 
-With Git and Node.js 20+ installed, run this from a parent directory of your choice. The clone stays local and no skill links are installed.
+Diagnostics
+    2  Exact duplicates
+         · release-notes (2 copies)
+         · git-hygiene (2 copies)
+    1  Name collisions
+         · code-review (2 paths)
+   11  Legacy leftovers
+         · deploy-helper @ ~/.codex/skills/deploy-helper
+    1  Namespace crowding
+         · 14 links -> ~/packs/content-suite
+    3  Description overlaps
+         · rule-trim-a <-> rule-trim-b (0.625)
+    2  Oversized files/desc
+         · huge-guide (skill: 284 > 150)
+    1  Broken symlinks
+         · old-tool -> ~/missing/old-tool
+    2  Dead local paths
+         · ~/.claude/CLAUDE.md:19 -> ~/docs/retired.md
+    1  Privacy alerts (high=1)
+         · [high] Hardcoded user home path (/Us***u/) @ ~/.claude/CLAUDE.md:4
+
+────────────────────────────────────────────────────────
+Status: BLOATED  exactDuplicates=2 · nameCollisions=1 · legacyLeftovers=11 · alwaysOnTokens=4620>4000
+Next:   Ask your agent to run ZeroBloat slim (read-only first, backup + lossless gate).
+Note:   Read-only scan. Session-log usage hints are advisory only.
+```
+
+> *Illustrative `scan.mjs` output — 0 LLM tokens used, 0 files touched. Reports redact sensitive matches across names, descriptions, paths, and diagnostics.*
+
+---
+
+## Why ZeroBloat?
+
+Every week you install another skill, paste another `CLAUDE.md` rule, or try another coding agent. Three things quietly break:
+
+1. **Always-on token tax.** Global rules and every skill's name/description eat context before you even type a prompt.
+2. **Siloed drift & collisions.** Some agents read `~/.agents/skills`, others keep their own folders, legacy copies linger, and conflicting instructions fight each other.
+3. **One-way bloat.** Bookmarking a good article or repo usually means dropping in another file. Nothing folds net-new value in and retires the overlap.
+
+ZeroBloat runs **inside the coding agent you already use** — no separate runtime, no extra API keys, no background daemon mutating your files.
+
+---
+
+## The Closed Loop
+
+```mermaid
+flowchart LR
+    D["1. Discover<br/>40+ tools, 3 signals"] --> S["2. Slim<br/>Lossless + quarantine"]
+    S --> A["3. Absorb<br/>Net-new delta only"]
+    A --> Y["4. Sync<br/>Private GitHub vault"]
+    Y --> T["5. Triggers<br/>Read-only checkups"]
+    T -. "drift detected" .-> D
+```
+
+| Stage | What happens | Playbook |
+|---|---|---|
+| **Discover** | Maps every installed agent (`config` + `PATH` CLI + macOS `.app`), separates universal (`~/.agents/skills`) from siloed dirs, and prints the bloat scorecard. | [discover.md](skills/zerobloat/references/discover.md) |
+| **Slim (`瘦身`)** | Resolves duplicates, collisions, legacy leftovers, crowded packs, EN/CJK overlaps, dead paths, and oversized rules behind a mandatory **Lossless Gate** (`不打折扣核对单`). Snapshots first; quarantines instead of hard-deleting. | [slim.md](skills/zerobloat/references/slim.md) |
+| **Absorb (`吸收`)** | Strips fluff from new articles or competing skills, builds a claim-by-claim delta table against what you already have, and picks the smallest move: **Reject**, **Patch**, **Supersede**, or **Create New**. | [absorb.md](skills/zerobloat/references/absorb.md) |
+| **Sync (`同魂`)** | Hosts one canonical vault (`~/.zerobloat/vault/`) in your **private GitHub repo**, gates every push with `--vault-only` desensitization, and projects across detected agents (symlink-loop safe, backup before overwrite). | [sync.md](skills/zerobloat/references/sync.md) |
+| **Triggers** | Natural intent phrases, event-driven hygiene moments, and strictly **read-only** scheduled checkups (`scan.mjs --check` for Antigravity `/automation`, macOS `launchd`, or `cron`). | [triggers.md](skills/zerobloat/references/triggers.md) |
+
+---
+
+## Quick Start
+
+### Option 1 — Instant Read-Only Scan *(Zero Install)*
+
+Try the scanner first — clones locally, creates zero links, touches zero config files *(Node.js 20+)*:
 
 ```bash
 git clone --depth 1 https://github.com/Etan330/ZeroBloat.git
 node ZeroBloat/skills/zerobloat/scripts/scan.mjs --no-project
 ```
 
-<details>
-<summary><b>Example report · Why do two copies appear under three tools?</b></summary>
+### Option 2 — Native Installer (`install.sh`)
 
-This excerpt comes from a temporary home with Codex using the shared hub and Claude Code holding a separate copy.
-
-```text
-Tokens     [░░░░░░░░░░░░░░░░░░░░] 36 / 4,000 est. (1%)
-Inventory  2 unique skills · 1 rule · 0 protected skipped
-
-Detected Agents (3)
-  Agent                   Signals  Mode       Active  Legacy  Rules
-  Shared Hub (~/.agents)  config   universal       1       0      0
-  Claude Code             config   siloed          1       0      0
-  Codex                   config   universal       1       0      1
-
-Diagnostics
-    1  Exact duplicates
-         · review (2 copies)
-    1  Name collisions
-         · review (2 paths)
-
-Status: BLOATED  exactDuplicates=1 · nameCollisions=1
-```
-
-The hub and Codex share a single file. Claude Code has a second file with the same name and normalized `SKILL.md` content. Both warnings describe the same pair. Compare scripts, references and assets before merging the folders.
-
-</details>
-
-## Install or update the skill
-
-The Bash installer for macOS and Linux uses Git. Preview it first, then run the second command after reviewing the plan. Inspect [install.sh](install.sh) before running a downloaded script.
+Compatible with macOS Bash 3.2 and Linux. Preview with `--dry-run`, then install or update:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Etan330/ZeroBloat/main/install.sh | bash -s -- --dry-run
-```
-
-```bash
 curl -fsSL https://raw.githubusercontent.com/Etan330/ZeroBloat/main/install.sh | bash
 ```
 
-- The installer clones `main` into `~/.zerobloat/repo`. Rerun the commands above to upgrade, including from v0.1.0. Updates require a clean `main`, the expected origin and a fast-forward.
-- It links the skill into `~/.agents/skills` and detected standalone directories for Claude Code, Antigravity IDE, Trae, Trae CN and OpenClaw. It preserves existing files and custom links. Detection covers more tools than installation.
-- It runs a read-only machine scan when Node.js 20+ is available. Use `--no-scan` to skip it. From a trusted checkout, use `bash install.sh --local .` to link that checkout directly.
+- Clones `main` into `~/.zerobloat/repo` and links `skills/zerobloat` into `~/.agents/skills` plus detected standalone dirs (Claude Code, Antigravity IDE, Trae, Trae CN, OpenClaw) — automatically skipping dirs that already share the hub, and preserving existing files or custom links.
+- Updates require a clean `main` branch, matching `origin`, and a fast-forward — plus an integrity check on `SKILL.md` and `scan.mjs` — and print exact undo commands.
+- Runs the read-only audit right after install *(skip with `--no-scan`)*. For a local checkout, run `bash install.sh --local .`.
 
-**Uninstall with the v0.2.0 installer** after upgrading. Preview the links, then move them into `~/.zerobloat/quarantine/`. The checkout remains in place. For a local install, run `bash install.sh --local . --uninstall` from the source checkout and add `--dry-run` to preview. The installer prints undo commands for links and updates.
+**Reversible uninstall** *(moves matching links into `~/.zerobloat/quarantine/`, keeps the checkout and all user files, prints undo)*:
 
 ```bash
 bash ~/.zerobloat/repo/install.sh --uninstall --dry-run
 bash ~/.zerobloat/repo/install.sh --uninstall
 ```
 
-If you prefer to use your agent, paste this request.
+### Option 3 — Tell Your AI Agent
 
-> Preview the install.sh plan from https://github.com/Etan330/ZeroBloat with --dry-run. Wait for my approval to install. Then show me the three most useful findings from a read-only scan.
+Paste this into Claude Code, Codex, Antigravity, Cursor, or any coding agent:
+
+```text
+Preview install.sh from https://github.com/Etan330/ZeroBloat with --dry-run and wait
+for my approval to install. Then run a read-only ZeroBloat scan and show me the
+three highest-leverage issues to fix.
+```
 
 <details>
-<summary>Plugin installation</summary>
+<summary><b>Option 4 — Plugin install, Skills CLI, or isolated vault check</b></summary>
 
-For clients with `agy plugin install`, the repository includes a [plugin manifest](.claude-plugin/plugin.json).
+**Plugin install** *(standard [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) manifest)*:
 
 ```bash
 agy plugin install https://github.com/Etan330/ZeroBloat
 ```
 
-</details>
+**Optional `skills.sh` CLI install**:
 
-## What the scanner reads
+```bash
+npx skills add Etan330/ZeroBloat
+```
+
+**Isolated vault pre-push scan** *(excludes machine, project, logs, and `rules/local.private.md`)*:
 
 ```bash
 scan="$HOME/.zerobloat/repo/skills/zerobloat/scripts/scan.mjs"
-node "$scan" --json                            # Machine and current project
-node "$scan" --no-project --check              # Machine only
-node "$scan" --vault ~/.zerobloat/vault        # Include a vault in the audit
-node "$scan" --vault-only ~/.zerobloat/vault --check --json
+node "$scan" --json                                              # Machine + current project
+node "$scan" --no-project --check                                # Machine only
+node "$scan" --vault ~/.zerobloat/vault                          # Include vault in audit
+node "$scan" --vault-only ~/.zerobloat/vault --check --json      # Isolated pre-push gate
 ```
 
-| Scope | Behavior |
-|---|---|
-| Agent discovery | Checks known config paths, executables on `PATH` and macOS app bundles. A `project` signal can come from project files alone. [Agent registry](skills/zerobloat/scripts/scan.mjs) |
-| Inventory | Counts each real file once. Estimates tokens for rules and skill names/descriptions across the inventory. Actual context usage varies by client. |
-| Usage hints | Reads up to 400 recent local Claude Code and Codex log files, up to 2 MiB each. The default window is 30 days. Zero hits alone never justify removal. |
-| Custom home | `--home <dir> --no-project` ignores agent environment overrides and skips system probes unless you add `--probe-system`. Linked skills can still live outside that home. |
-| Exclusions | Skips protected directories such as `.system`, `builtin/skills`, `.orca-skill-digests`, `.git` and `node_modules`. |
+Exit codes with `--check`: **`0`** no blocking findings · **`1`** input/config/scan error · **`2`** threshold exceeded or high-severity privacy finding (see `checkReasons` in JSON; medium-severity privacy alerts and description overlaps are advisory).
+
+</details>
+
+---
+
+## Highlights
+
+### Orca-Inspired Discovery (40+ Tools)
+
+`scan.mjs` probes **40+ AI coding agents & orchestrators** across config directories, `PATH` executables, and macOS `.app` bundles (plus `project`-only signals when repo files alone appear). Symlinks resolving to the same real file are counted once, never falsely flagged as duplicates.
 
 <details>
-<summary>Tools in the discovery registry</summary>
+<summary><b>See all 40+ tools in the discovery registry</b></summary>
 
-- **Primary** · Claude Code, Codex, Antigravity IDE, Antigravity CLI, Gemini CLI, Cursor, Windsurf, Trae, Trae CN, OpenCode, OpenClaw, GitHub Copilot
-- **Extended** · Cline, Roo Code, Kilo Code, Amp, Goose, Zed, Continue, Augment, Kiro CLI, Qoder, Qoder CN, Qwen Code, Kimi Code CLI, MiniMax Code, CodeBuddy, Lingma, Droid, Warp, AiderDesk, Junie, Devin, Pi, Mistral Vibe, OpenHands, Grok Build, Hermes Agent, ZCode, Autohand Code
+- **Primary (12)** · Claude Code, Codex, Antigravity IDE, Antigravity CLI, Gemini CLI, Cursor, Windsurf, Trae, Trae CN, OpenCode, OpenClaw, GitHub Copilot
+- **Extended (28)** · Cline, Roo Code, Kilo Code, Amp, Goose, Zed, Continue, Augment, Kiro CLI, Qoder, Qoder CN, Qwen Code, Kimi Code CLI, MiniMax Code, CodeBuddy, Lingma, Droid, Warp, AiderDesk, Junie, Devin, Pi, Mistral Vibe, OpenHands, Grok Build, Hermes Agent, ZCode, Autohand Code
 - **Orchestrator** · Orca
 
 </details>
 
-With `--check`, exit **0** means no blocking findings, **1** means an input or scan error, and **2** means a threshold was exceeded or a high-severity privacy issue was found. Review `checkReasons` in the JSON. Medium-severity privacy findings and description overlaps are advisory.
+### Lossless Slimming (`不打折扣`)
 
-### Before syncing a private vault
+Before condensing, merging, or collapsing a noisy pack (e.g., 14 top-level sub-skills into 1 thin router + `references/`), ZeroBloat builds an explicit preservation table mapping every load-bearing rule, trigger, and edge case to where it survives. Copies compare normalized `SKILL.md` text — review bundled scripts and references before merging.
 
-Use `--vault-only <dir> --check` to exclude the machine, current project and session logs. The scanner checks working-tree text including root files, hidden files, nested rules and scripts. It inspects symlink target strings without following them. Files containing NUL bytes and `rules/local.private.md` are skipped.
+### Isolated Private GitHub Vault (`同魂`)
 
-Set optional `blockedTerms` in a local `vault.json`, for example `{"blockedTerms":["internal.example"]}`. Keep private terms and `rules/local.private.md` out of Git. Check the staged diff and outgoing commits separately. Reports include local paths, and pattern matching can miss secrets. See the [sync guide](skills/zerobloat/references/sync.md).
+```text
+~/.zerobloat/vault/
+├── vault.json              # local blockedTerms[] (validates schema; fails closed on invalid JSON)
+├── rules/
+│   ├── global.md           # synced across agents & machines
+│   └── local.private.md    # gitignored — never scanned for push, stays on this machine
+├── skills/<name>/          # single canonical copy projected everywhere
+└── .gitignore
+```
 
-## Work with your agent
+`--vault-only <dir> --check` inspects working-tree text (including root files, dotfiles, nested rules, scripts, and symlink target strings without following links), skips binary/NUL files and `rules/local.private.md`, and redacts matches in descriptions, names, paths, overlap samples, and diagnostics. Pattern checks catch common plaintext leaks only — still inspect your staged diff and outgoing commits separately.
 
-| Ask your agent | Playbook |
+---
+
+## Safety Guarantees
+
+| Invariant | How it's enforced |
 |---|---|
-| “Which agents share the same skills? Show me the top three issues.” | [Discover](skills/zerobloat/references/discover.md) |
-| “Compare these copies and show where every unique rule will survive.” | [Slim](skills/zerobloat/references/slim.md) |
-| “What does this article add to the skills I already have?” | [Absorb](skills/zerobloat/references/absorb.md) |
-| “Preview a private GitHub vault for my two machines.” | [Sync](skills/zerobloat/references/sync.md) |
-| “Set up a weekly read-only check.” | [Triggers](skills/zerobloat/references/triggers.md) |
+| **Read-only by default** | `scan.mjs` has zero mutating `fs` calls (enforced in CI); scheduled checks only report (`0` / `1` / `2`). |
+| **No capability loss** | Mandatory Lossless Gate table before every trim, merge, or collapse. |
+| **Reversible changes** | Backups go to `~/.zerobloat/backups/`; retired items and uninstalled links move to `~/.zerobloat/quarantine/` with undo commands. |
+| **Protected dirs untouched** | `.system`, `builtin/skills`, `.orca-skill-digests`, `.git`, and `node_modules` are skipped across skills, rules, and logs. |
+| **Strict isolation & redaction** | `--home` ignores inherited agent env overrides and system probes; `--vault-only` isolates pre-push checks; invalid `vault.json` exits `1`. |
+| **Advisory usage hints** | Reads up to 400 recent Claude Code / Codex log files (≤2 MiB each, 30d default); zero hits never justify deletion alone. |
 
-The playbooks require a plan, approval, a recovery snapshot and rollback instructions before changes. Scheduled scans only report findings. The scanner itself cannot edit, delete, commit or push files.
+---
 
-## Development
+## Repository Layout
 
-The [skill entry point](skills/zerobloat/SKILL.md) loads detailed [playbooks](skills/zerobloat/references/) on demand. The [plugin manifest](.claude-plugin/plugin.json) carries the version. Run the [tests](tests/) from the repository root with Node.js 20+, Bash and Git. They use temporary homes and local Git fixtures.
+ZeroBloat practices what it preaches — zero runtime dependencies, a 45-line `SKILL.md`, and isolated regression tests:
+
+```text
+ZeroBloat/
+├── .github/workflows/test.yml         # CI matrix (Ubuntu + macOS, Node 20 + 22)
+├── .claude-plugin/plugin.json         # Plugin manifest (v0.2.1)
+├── install.sh                         # Bash 3.2+ safe, reversible native installer
+├── skills/zerobloat/
+│   ├── SKILL.md                       # Trigger-first router (45 lines, no persona)
+│   ├── scripts/scan.mjs               # Zero-dep, read-only 40+ agent scanner
+│   └── references/
+│       ├── discover.md                # Full-machine agent map & scorecard
+│       ├── slim.md                    # Lossless decluttering & quarantine workflow
+│       ├── absorb.md                  # Incremental-only ingestion delta gate
+│       ├── sync.md                    # Private GitHub vault & loop-safe projection
+│       └── triggers.md                # Intent, events & read-only scheduled checkups
+└── tests/                             # Isolated temp-dir & local-Git regression tests
+```
+
+Run the suite locally (Node.js 20+, Bash, Git — zero packages):
 
 ```bash
 node --test tests/*.test.mjs
@@ -149,7 +251,7 @@ node --test tests/*.test.mjs
 
 ## Credits & License
 
-These projects informed the registry, diagnostics and workflows.
+Multi-agent paths, diagnostics, and workflows draw inspiration from:
 
 - [vercel-labs/skills](https://github.com/vercel-labs/skills) (MIT) — agent registry & universal `~/.agents/skills` conventions
 - [dyoshikawa/rulesync](https://github.com/dyoshikawa/rulesync) (MIT) — cross-tool rule file locations

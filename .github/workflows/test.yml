@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [20, 22]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Run regression tests
+        run: node --test tests/*.test.mjs
+
+      - name: Check installer syntax
+        run: bash -n install.sh
+
+      - name: Enforce SKILL.md line budget (<= 80 lines)
+        run: |
+          lines=$(wc -l < skills/zerobloat/SKILL.md | tr -d ' ')
+          echo "SKILL.md lines: $lines"
+          test "$lines" -le 80
+
+      - name: Enforce read-only scanner invariant
+        run: |
+          if grep -En "writeFile|appendFile|mkdir|unlink|rmSync|rmdir|rename|copyFile|cpSync|symlinkSync|createWriteStream" skills/zerobloat/scripts/scan.mjs; then
+            echo "Error: mutating fs call found in scan.mjs" >&2
+            exit 1
+          fi
+          echo "scan.mjs read-only invariant OK"

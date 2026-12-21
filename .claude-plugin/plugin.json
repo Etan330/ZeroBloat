@@ -1,7 +1,7 @@
 {
   "name": "zerobloat",
-  "description": "Audit rules and skills across 40+ AI coding tools, compare duplicates and check a private vault before syncing.",
-  "version": "0.2.0",
+  "description": "Agent Skill and zero-dependency read-only scanner for 40+ AI coding tools — discover, slim losslessly, absorb, and sync via a private GitHub vault.",
+  "version": "0.2.1",
   "author": {
     "name": "Etan330"
   },

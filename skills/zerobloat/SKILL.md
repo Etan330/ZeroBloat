@@ -1,5 +1,6 @@
 ---
 name: zerobloat
+license: MIT
 description: Use when the user wants to discover installed AI coding agents across their machine, audit or clean bloated/duplicate/conflicting agent rules and skills, absorb a new article or overlapping skill without adding bloat, sync a unified rules/skills vault across agents and machines via a private GitHub repo, or set up periodic read-only checkups (扫描本机所有 Agent / 清理臃肿规则和 Skill / 瘦身 / 吸收 / 同魂 / 同步到私有 GitHub / 定时巡检).
 ---
 
