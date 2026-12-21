@@ -17,55 +17,65 @@ An **Agent Skill** + zero-dependency, read-only scanner for **Claude Code, Codex
 
 </div>
 
----
+<p align="center">
+  <img src="assets/banner.jpg" alt="ZeroBloat — Agent Skill &amp; Read-Only Scanner for 40+ AI Agents" width="100%">
+</p>
 
 ```text
 ZeroBloat · Full-Machine Agent Audit
 ────────────────────────────────────────────────────────
 Home       /Users/you
-Tokens     [████████████████████] 4,620 / 4,000 est. (116%)
-Inventory  38 unique skills · 6 rules · 12 protected skipped
-           rules=2,940  skillIndex=1,680  logs=84 files/30d
+Tokens     [████████████████████] 10,269 / 4,000 est. (257%)
+Inventory  54 unique skills · 5 rules · 8 protected skipped
+           rules=5,206  skillIndex=5,063  logs=52 files/30d
 
-Detected Agents (8)
-  Agent                   Signals          Mode       Active  Legacy  Rules
-  Shared Hub (~/.agents)  config           universal      31       0      1
-  Claude Code             config+cli+app   siloed         29       0      2
-  Codex                   config+cli       universal      31       6      1
-  Antigravity             config+app       siloed         18       2      1
-  Cursor                  config+cli+app   universal      31       3      1
-  Windsurf                config+app       universal      31       0      1
-  OpenCode                config+cli       universal      31       0      1
-  Orca (Orchestrator)     config+app       universal       0       0      0
+Detected Agents (14)
+  Agent                   Signals         Mode       Active  Legacy  Rules
+  Shared Hub (~/.agents)  config          universal      54       0      3
+  Claude Code             config+cli+app  siloed         54       0      0
+  Codex                   config+cli      universal      54       0      1
+  Antigravity             config+app      siloed          3       0      1
+  Antigravity CLI         config          universal      54       3      0
+  Gemini CLI              config          universal      54       0      0
+  Cursor                  config          universal      54       0      0
+  Trae                    config          siloed          0       0      0
+  Trae CN                 config+app      siloed          0       0      0
+  OpenCode                config          universal      54       0      0
+  OpenClaw                config          siloed          0       0      0
+  GitHub Copilot          config          universal      54       0      0
+  CodeBuddy               config          siloed          0       0      0
+  Orca (Orchestrator)     config+app      universal       0       0      0
 
 Diagnostics
-    2  Exact duplicates
-         · release-notes (2 copies)
-         · git-hygiene (2 copies)
-    1  Name collisions
-         · code-review (2 paths)
-   11  Legacy leftovers
-         · deploy-helper @ ~/.codex/skills/deploy-helper
+    0  Exact duplicates
+    0  Name collisions
+    0  Legacy leftovers
     1  Namespace crowding
-         · 14 links -> ~/packs/content-suite
-    3  Description overlaps
-         · rule-trim-a <-> rule-trim-b (0.625)
-    2  Oversized files/desc
-         · huge-guide (skill: 284 > 150)
-    1  Broken symlinks
-         · old-tool -> ~/missing/old-tool
-    2  Dead local paths
-         · ~/.claude/CLAUDE.md:19 -> ~/docs/retired.md
-    1  Privacy alerts (high=1)
-         · [high] Hardcoded user home path (/Us***u/) @ ~/.claude/CLAUDE.md:4
+         · 15 links -> ~/.agents/skills/content-suite/skills
+    2  Description overlaps
+         · subagent-driven-development <-> using-git-worktrees (0.182)
+         · receiving-code-review <-> test-driven-development (0.174)
+   48  Oversized files/desc
+         · academic-research-suite (skill: 595 > 150)
+         · academic-research-suite (description: 911 > 500)
+         · agent-browser (skill: 539 > 150)
+    0  Frontmatter issues
+   52  Broken symlinks
+         · work-approval -> ../../.agents/skills/work-approval
+         · work-apps -> ../../.agents/skills/work-apps
+         · work-attendance -> ../../.agents/skills/work-attendance
+    0  Dead local paths
+   27  Privacy alerts (high=27)
+         · [high] Hardcoded user home path (/Us***u/) @ ~/.agents/skills/frontend-slides/SKILL.md:400
+         · [high] Hardcoded user home path (/Us***u/) @ ~/.agents/memory.md:22
 
 ────────────────────────────────────────────────────────
-Status: BLOATED  exactDuplicates=2 · nameCollisions=1 · legacyLeftovers=11 · alwaysOnTokens=4620>4000
-Next:   Ask your agent to run ZeroBloat slim (read-only first, backup + lossless gate).
+Status: BLOATED  brokenSymlinks=52 · namespaceCrowding=1 · oversized=48 · highPrivacyAlerts=27 · alwaysOnTokens=10269>4000
+Next:   Review high-severity privacy alerts before sharing or pushing.
 Note:   Read-only scan. Session-log usage hints are advisory only.
 ```
 
-> *Illustrative `scan.mjs` output — 0 LLM tokens used, 0 files touched. Reports redact sensitive matches across names, descriptions, paths, and diagnostics.*
+> *Real anonymized output from running `scan.mjs --no-project` on a multi-agent macOS workstation (username and private link names scrubbed) — 0 LLM tokens used, 0 files touched. Reports redact sensitive matches across names, descriptions, paths, and diagnostics.*
 
 ---
 
