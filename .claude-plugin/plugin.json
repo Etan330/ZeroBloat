@@ -1,7 +1,7 @@
 {
   "name": "zerobloat",
   "description": "Agent Skill and zero-dependency read-only scanner for 40+ AI coding tools — discover, slim losslessly, absorb, and sync via a private GitHub vault.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "author": {
     "name": "Etan330"
   },

@@ -7,7 +7,7 @@
 一个 **Agent Skill** + 零依赖、纯只读的全机扫描器，覆盖 **Claude Code、Codex、Cursor、Antigravity 等 40+ 种 AI 编程工具**——自动发现、无损瘦身、增量吸收、私有 GitHub 同步。
 
 [![CI](https://github.com/Etan330/ZeroBloat/actions/workflows/test.yml/badge.svg)](https://github.com/Etan330/ZeroBloat/actions/workflows/test.yml)
-[![版本](https://img.shields.io/badge/release-v0.2.1-2563eb.svg?style=flat-square)](https://github.com/Etan330/ZeroBloat/releases/tag/v0.2.1)
+[![版本](https://img.shields.io/badge/release-v0.2.2-2563eb.svg?style=flat-square)](https://github.com/Etan330/ZeroBloat/releases/tag/v0.2.2)
 [![Agent Skill](https://img.shields.io/badge/Agent%20Skill-45%20行-7c3aed.svg?style=flat-square)](skills/zerobloat/SKILL.md)
 [![支持 Agent](https://img.shields.io/badge/支持%20Agent-40%2B-0f172a.svg?style=flat-square)](#orca-式全机自动发现40-工具)
 [![零依赖](https://img.shields.io/badge/零依赖-0-16a34a.svg?style=flat-square)](#仓库结构)
@@ -116,31 +116,34 @@ flowchart LR
 
 ### 方式一：零安装先跑一次只读扫描
 
-把仓库克隆到本地，不创建任何软链接、不改任何配置 *（需要 Node.js 20+）*：
+克隆固定版本标签后运行只读扫描器，不创建任何软链接、不改任何配置 *（需要 Node.js 20+）*：
 
 ```bash
-git clone --depth 1 https://github.com/Etan330/ZeroBloat.git
+git clone --depth 1 --branch v0.2.2 https://github.com/Etan330/ZeroBloat.git
 node ZeroBloat/skills/zerobloat/scripts/scan.mjs --no-project
 ```
 
-### 方式二：原生安装器（`install.sh`）
+### 方式二：固定版本、可审阅安装（`install.sh`）
 
-兼容 macOS 自带 Bash 3.2 与 Linux。先用 `--dry-run` 预览，确认后再安装或升级：
+先克隆固定版本标签 `v0.2.2`，审阅本地 `install.sh` 并用 `--dry-run` 预览，确认后再执行 *（兼容 macOS 自带 Bash 3.2 与 Linux，不使用 `curl | bash`）*：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Etan330/ZeroBloat/main/install.sh | bash -s -- --dry-run
-curl -fsSL https://raw.githubusercontent.com/Etan330/ZeroBloat/main/install.sh | bash
+git clone --depth 1 --branch v0.2.2 https://github.com/Etan330/ZeroBloat.git ~/.zerobloat/repo
+cd ~/.zerobloat/repo
+less install.sh                               # 运行前先审阅脚本
+bash install.sh --local . --dry-run           # 预览计划创建的软链接
+bash install.sh --local .                     # 创建链接并执行只读体检
 ```
 
-- 将 `main` 克隆到 `~/.zerobloat/repo`，并链接 `skills/zerobloat` 到 `~/.agents/skills` 及检测到的独立目录（Claude Code、Antigravity IDE、Trae、Trae CN、OpenClaw）——若目录已指向共享中心会自动跳过，已有文件和自定义链接完整保留。
-- 升级时校验干净的 `main` 分支、远端地址、fast-forward 以及 `SKILL.md` / `scan.mjs` 的哈希完整性，并打印回滚命令。
-- 装完立即跑一次纯只读全机体检 *（可用 `--no-scan` 跳过）*。本地仓库可用 `bash install.sh --local .`。
+- 将 `skills/zerobloat` 链接到 `~/.agents/skills` 及检测到的独立目录（Claude Code、Antigravity IDE、Trae、Trae CN、OpenClaw）——已指向共享中心的目录会自动跳过，已有文件和自定义链接完整保留。
+- 装完立即跑一次纯只读全机体检 *（可用 `--no-scan` 跳过）*。
+- 后续升级时，检阅新版本标签差异并切换过去后重跑 `bash install.sh --local .`。
 
-**可逆卸载** *（只把匹配的软链接移入 `~/.zerobloat/quarantine/`，保留源码目录与所有用户文件，并打印 Undo 恢复命令）*：
+**可逆卸载** *（只把匹配的软链接移入 `~/.zerobloat/quarantine/`，保留 `~/.zerobloat/repo` 与所有用户文件，并打印 Undo 恢复命令）*：
 
 ```bash
-bash ~/.zerobloat/repo/install.sh --uninstall --dry-run
-bash ~/.zerobloat/repo/install.sh --uninstall
+bash ~/.zerobloat/repo/install.sh --local ~/.zerobloat/repo --uninstall --dry-run
+bash ~/.zerobloat/repo/install.sh --local ~/.zerobloat/repo --uninstall
 ```
 
 ### 方式三：直接丢给你的 AI Agent
@@ -148,7 +151,8 @@ bash ~/.zerobloat/repo/install.sh --uninstall
 把这段话发给 Claude Code、Codex、Antigravity 或 Cursor：
 
 ```text
-请从 https://github.com/Etan330/ZeroBloat 用 install.sh --dry-run 给我看安装计划，
+请把 https://github.com/Etan330/ZeroBloat 的固定版本标签 v0.2.2 克隆到 ~/.zerobloat/repo。
+先帮我摘要审阅 install.sh，并用 `bash install.sh --local . --dry-run` 展示安装计划，
 等我确认后再安装。装好后跑一次只读扫描，告诉我最值得处理的三个问题。
 ```
 
@@ -238,7 +242,7 @@ ZeroBloat 自己先做到零臃肿——0 运行时依赖、45 行主入口、�
 ```text
 ZeroBloat/
 ├── .github/workflows/test.yml         # CI 矩阵（Ubuntu + macOS，Node 20 + 22）
-├── .claude-plugin/plugin.json         # 插件清单（v0.2.1）
+├── .claude-plugin/plugin.json         # 插件清单（v0.2.2）
 ├── install.sh                         # 兼容 Bash 3.2 的可逆原生安装器
 ├── skills/zerobloat/
 │   ├── SKILL.md                       # 纯触发入口路由（45 行，零人设）

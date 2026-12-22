@@ -7,7 +7,7 @@
 An **Agent Skill** + zero-dependency, read-only scanner for **Claude Code, Codex, Cursor, Antigravity & 40+ AI coding tools** — discover, slim losslessly, absorb incrementally, and sync via a private GitHub vault.
 
 [![CI](https://github.com/Etan330/ZeroBloat/actions/workflows/test.yml/badge.svg)](https://github.com/Etan330/ZeroBloat/actions/workflows/test.yml)
-[![Release](https://img.shields.io/badge/release-v0.2.1-2563eb.svg?style=flat-square)](https://github.com/Etan330/ZeroBloat/releases/tag/v0.2.1)
+[![Release](https://img.shields.io/badge/release-v0.2.2-2563eb.svg?style=flat-square)](https://github.com/Etan330/ZeroBloat/releases/tag/v0.2.2)
 [![Agent Skill](https://img.shields.io/badge/Agent%20Skill-45%20lines-7c3aed.svg?style=flat-square)](skills/zerobloat/SKILL.md)
 [![Agents Detected](https://img.shields.io/badge/Agents-40%2B-0f172a.svg?style=flat-square)](#orca-inspired-discovery-40-tools)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-16a34a.svg?style=flat-square)](#repository-layout)
@@ -116,31 +116,34 @@ flowchart LR
 
 ### Option 1 — Instant Read-Only Scan *(Zero Install)*
 
-Try the scanner first — clones locally, creates zero links, touches zero config files *(Node.js 20+)*:
+Clone a pinned release tag and run the read-only scanner — creates zero links, touches zero config files *(Node.js 20+)*:
 
 ```bash
-git clone --depth 1 https://github.com/Etan330/ZeroBloat.git
+git clone --depth 1 --branch v0.2.2 https://github.com/Etan330/ZeroBloat.git
 node ZeroBloat/skills/zerobloat/scripts/scan.mjs --no-project
 ```
 
-### Option 2 — Native Installer (`install.sh`)
+### Option 2 — Pinned, Reviewable Install (`install.sh`)
 
-Compatible with macOS Bash 3.2 and Linux. Preview with `--dry-run`, then install or update:
+Clone release tag `v0.2.2` locally, inspect `install.sh` before executing, preview with `--dry-run`, then install *(macOS Bash 3.2+ and Linux — no `curl | bash`)*:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Etan330/ZeroBloat/main/install.sh | bash -s -- --dry-run
-curl -fsSL https://raw.githubusercontent.com/Etan330/ZeroBloat/main/install.sh | bash
+git clone --depth 1 --branch v0.2.2 https://github.com/Etan330/ZeroBloat.git ~/.zerobloat/repo
+cd ~/.zerobloat/repo
+less install.sh                               # Review the script before running
+bash install.sh --local . --dry-run           # Preview planned symlinks
+bash install.sh --local .                     # Install links & run read-only audit
 ```
 
-- Clones `main` into `~/.zerobloat/repo` and links `skills/zerobloat` into `~/.agents/skills` plus detected standalone dirs (Claude Code, Antigravity IDE, Trae, Trae CN, OpenClaw) — automatically skipping dirs that already share the hub, and preserving existing files or custom links.
-- Updates require a clean `main` branch, matching `origin`, and a fast-forward — plus an integrity check on `SKILL.md` and `scan.mjs` — and print exact undo commands.
-- Runs the read-only audit right after install *(skip with `--no-scan`)*. For a local checkout, run `bash install.sh --local .`.
+- Links `skills/zerobloat` into `~/.agents/skills` plus detected standalone dirs (Claude Code, Antigravity IDE, Trae, Trae CN, OpenClaw) — skipping dirs that already share the hub, and preserving existing files or custom links.
+- Runs the read-only audit right after install *(skip with `--no-scan`)*.
+- To upgrade later, check out the next release tag (or review `git diff` between tags) and re-run `bash install.sh --local .`.
 
-**Reversible uninstall** *(moves matching links into `~/.zerobloat/quarantine/`, keeps the checkout and all user files, prints undo)*:
+**Reversible uninstall** *(moves matching links into `~/.zerobloat/quarantine/`, keeps `~/.zerobloat/repo` and all user files, prints undo commands)*:
 
 ```bash
-bash ~/.zerobloat/repo/install.sh --uninstall --dry-run
-bash ~/.zerobloat/repo/install.sh --uninstall
+bash ~/.zerobloat/repo/install.sh --local ~/.zerobloat/repo --uninstall --dry-run
+bash ~/.zerobloat/repo/install.sh --local ~/.zerobloat/repo --uninstall
 ```
 
 ### Option 3 — Tell Your AI Agent
@@ -148,9 +151,10 @@ bash ~/.zerobloat/repo/install.sh --uninstall
 Paste this into Claude Code, Codex, Antigravity, Cursor, or any coding agent:
 
 ```text
-Preview install.sh from https://github.com/Etan330/ZeroBloat with --dry-run and wait
-for my approval to install. Then run a read-only ZeroBloat scan and show me the
-three highest-leverage issues to fix.
+Clone release tag v0.2.2 of https://github.com/Etan330/ZeroBloat into ~/.zerobloat/repo.
+Summarize install.sh for my review, preview `bash install.sh --local . --dry-run`, and
+wait for my approval before installing. Then run a read-only ZeroBloat scan and show me
+the three highest-leverage issues to fix.
 ```
 
 <details>
@@ -239,7 +243,7 @@ ZeroBloat practices what it preaches — zero runtime dependencies, a 45-line `S
 ```text
 ZeroBloat/
 ├── .github/workflows/test.yml         # CI matrix (Ubuntu + macOS, Node 20 + 22)
-├── .claude-plugin/plugin.json         # Plugin manifest (v0.2.1)
+├── .claude-plugin/plugin.json         # Plugin manifest (v0.2.2)
 ├── install.sh                         # Bash 3.2+ safe, reversible native installer
 ├── skills/zerobloat/
 │   ├── SKILL.md                       # Trigger-first router (45 lines, no persona)
